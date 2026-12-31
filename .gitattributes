@@ -2,6 +2,6 @@
 *.png binary
 *.wav binary
 
-# Blood (.blood) is not yet registered in GitHub Linguist; exclude the
-# 52-line SDL3 audio bridge so GitHub does not misreport the repo as 100% C.
-audio.c linguist-detectable=false
+# Linguist does not yet count .blood files. Keep the SDL3 bridge visible
+# in diffs and exclude it from statistics until Blood is recognized.
+/audio.c -linguist-detectable
