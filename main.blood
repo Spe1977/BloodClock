@@ -489,7 +489,7 @@ pub fn main() -> u8 {
         apply_flags(mut state, args)
         let width = 540.0f32
         let height = 680.0f32
-        let window = ui.Window.open(width, height, "BloodClock", .Dark, .Standard { min_w_pt: 300.0, min_h_pt: 340.0 })
+        let window = ui.Window.open(width, height, "BloodClock 0.1", .Dark, .Standard { min_w_pt: 300.0, min_h_pt: 340.0 })
         if !window.is_open() { return 2 }
         defer window.close()
         load_art(mut state, mut window)

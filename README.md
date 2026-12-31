@@ -1,15 +1,15 @@
 <div align="center">
 
-# BloodClock
+# BloodClock 0.1
 
-**A native Gothic world clock written in [Blood](https://github.com/anomalyco/blood).**
+**A native Gothic world clock for Linux, written in [Blood](https://github.com/anomalyco/blood).**
 
 [**Blood 98.37%** · C 1.63% by source size](#source--documentation-map)
 
 [Contributors](#authors) · [Leonardo Sperduti](https://github.com/Spe1977) · [Google Gemini](https://github.com/gemini-code-assist) · [OpenAI Codex](https://github.com/codex)
 
 <p>
-  <img src="https://img.shields.io/badge/Blood-0.0.28-b50c24?style=flat-square" alt="Blood 0.0.28">
+  <img src="https://img.shields.io/badge/Blood%20compiler-0.0.28-b50c24?style=flat-square" alt="Blood compiler 0.0.28">
   <img src="https://img.shields.io/badge/Renderer-Vulkan%20%2F%20wgpu-790010?style=flat-square" alt="Vulkan / wgpu">
   <img src="https://img.shields.io/badge/Audio-SDL3-4c141f?style=flat-square" alt="SDL3">
   <img src="https://img.shields.io/badge/Platform-Linux-28080f?style=flat-square" alt="Linux">
@@ -19,6 +19,8 @@
 [Screenshots](#screenshots) · [Highlights](#highlights) · [Run & Controls](#run--controls) · [Build & Verify](#build--verify) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](roadmap.md) · [Authors](#authors)
 
 </div>
+
+**[Version 0.1](https://github.com/Spe1977/BloodClock/releases/tag/v0.1)** is the first Linux desktop release. The [roadmap](roadmap.md) outlines smartphone and tablet support for future releases, alongside performance improvements and bug fixes.
 
 > [!NOTE]
 > BloodClock targets **Blood `0.0.28`** (pre-alpha, no backward-compatibility guarantee before 1.0). Native UI rendering uses `pkg/ui` with `wgpu-native` v29 (Vulkan) and SDL3 (`3.4+`) for synchronized stone-crypt audio.
@@ -173,7 +175,7 @@ Headless rendering runs on the native Vulkan backend without opening the audio d
 
 ## Source & Documentation Map
 
-At [`dd73ba8`](https://github.com/Spe1977/BloodClock/tree/dd73ba8), the 11 `.blood` files total 100,302 bytes, including tests and the package manifest. The only C file is the [SDL3 audio bridge](audio.c) at 1,658 bytes. These percentages count tracked source bytes.
+In [BloodClock 0.1](VERSION), the 11 `.blood` files total 100,306 bytes, including tests and the package manifest. The only C file is the [SDL3 audio bridge](audio.c) at 1,658 bytes. These percentages count tracked source bytes.
 
 GitHub's automatic chart only counts [languages recognized by Linguist](https://github.com/github-linguist/linguist/blob/main/docs/overrides.md#detectable). Follow [Linguist #8427](https://github.com/github-linguist/linguist/pull/8427) for progress on Blood support.
 
