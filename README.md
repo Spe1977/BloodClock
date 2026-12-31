@@ -2,7 +2,9 @@
 
 # BloodClock
 
-**A native Gothic world clock written in Blood.**
+**A native Gothic world clock written in [Blood](https://github.com/anomalyco/blood).**
+
+[**Blood 98.37%** · C 1.63% by source size](#source--documentation-map)
 
 <p>
   <img src="https://img.shields.io/badge/Blood-0.0.28-b50c24?style=flat-square" alt="Blood 0.0.28">
@@ -169,6 +171,8 @@ Headless rendering runs on the native Vulkan backend without opening the audio d
 
 ## Source & Documentation Map
 
+At [`dd73ba8`](https://github.com/Spe1977/BloodClock/tree/dd73ba8), the 11 `.blood` files total 100,302 bytes, including tests and the package manifest. The only C file is the [SDL3 audio bridge](audio.c) at 1,658 bytes. These percentages count tracked source bytes. [GitHub Linguist](https://github.com/github-linguist/linguist/blob/main/docs/overrides.md#detectable) does not yet recognize Blood, so its automatic language chart cannot show this breakdown.
+
 | File | Description |
 | --- | --- |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System diagram, effect boundary, procedural math, SDL3 drain fix, and test matrix |
@@ -190,7 +194,7 @@ Headless rendering runs on the native Vulkan backend without opening the audio d
 | Author | Role |
 | --- | --- |
 | **Leonardo Sperduti** ([`@Spe1977`](https://github.com/Spe1977)) | Creator, project lead, art direction, requirements, and maintainer |
-| **Antigravity** ([Google Antigravity](https://antigravity.google/) · Google Gemini [`@gemini-code-assist`](https://github.com/gemini-code-assist)) | Co-author — ritual sword hands, 100-frame fireplace fire, demonic eye icon, `Ritual` modal & IT/EN i18n, crypt-reverb audio & SDL3 flush fix, CLI flags, docs, and GitHub release |
+| **Google Gemini** via [Antigravity](https://antigravity.google/) ([`@gemini-code-assist`](https://github.com/gemini-code-assist)) | Co-author — ritual sword hands, 100-frame fireplace fire, demonic eye icon, `Ritual` modal & IT/EN i18n, crypt-reverb audio & SDL3 flush fix, CLI flags, docs, and GitHub release |
 | **OpenAI Codex** ([`@codex`](https://github.com/codex)) | Co-author — initial dual-face world clock, Gothic thorn frame, dripping physics, engraved artwork integration, initial fire/SDL3 audio, `package.lock`, and UI test harness |
 
 See [`AUTHORS.md`](AUTHORS.md) for the full attribution breakdown.
