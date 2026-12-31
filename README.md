@@ -4,6 +4,14 @@
 
 **A native Gothic world clock written in Blood.**
 
+<p>
+  <img src="https://img.shields.io/badge/Blood-0.0.28-b50c24?style=flat-square" alt="Blood 0.0.28">
+  <img src="https://img.shields.io/badge/Renderer-Vulkan%20%2F%20wgpu-790010?style=flat-square" alt="Vulkan / wgpu">
+  <img src="https://img.shields.io/badge/Audio-SDL3-4c141f?style=flat-square" alt="SDL3">
+  <img src="https://img.shields.io/badge/Platform-Linux-28080f?style=flat-square" alt="Linux">
+  <img src="https://img.shields.io/badge/License-MIT-1d1316?style=flat-square" alt="MIT License">
+</p>
+
 [Screenshots](#screenshots) · [Highlights](#highlights) · [Run & Controls](#run--controls) · [Build & Verify](#build--verify) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](roadmap.md) · [Authors](#authors)
 
 </div>
