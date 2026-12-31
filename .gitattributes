@@ -4,4 +4,4 @@
 
 # Blood (.blood) is not yet registered in GitHub Linguist; exclude the
 # 52-line SDL3 audio bridge so GitHub does not misreport the repo as 100% C.
-audio.c linguist-vendored
+audio.c linguist-detectable=false
