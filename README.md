@@ -182,8 +182,8 @@ Headless rendering runs on the native Vulkan backend without opening the audio d
 | Author | Role |
 | --- | --- |
 | **Leonardo Sperduti** ([`@Spe1977`](https://github.com/Spe1977)) | Creator, project lead, art direction, requirements, and maintainer |
-| **Antigravity** (Google Gemini) | Co-author — ritual sword hands, 100-frame fireplace fire, demonic eye icon, `Ritual` modal & IT/EN i18n, crypt-reverb audio & SDL3 flush fix, CLI flags, docs, and GitHub release |
-| **OpenAI Codex** | Co-author — initial dual-face world clock, Gothic thorn frame, dripping physics, engraved artwork integration, initial fire/SDL3 audio, `package.lock`, and UI test harness |
+| **Antigravity** ([Google Antigravity](https://antigravity.google/) · Google Gemini [`@gemini-code-assist`](https://github.com/gemini-code-assist)) | Co-author — ritual sword hands, 100-frame fireplace fire, demonic eye icon, `Ritual` modal & IT/EN i18n, crypt-reverb audio & SDL3 flush fix, CLI flags, docs, and GitHub release |
+| **OpenAI Codex** ([`@codex`](https://github.com/codex)) | Co-author — initial dual-face world clock, Gothic thorn frame, dripping physics, engraved artwork integration, initial fire/SDL3 audio, `package.lock`, and UI test harness |
 
 See [`AUTHORS.md`](AUTHORS.md) for the full attribution breakdown.
 
