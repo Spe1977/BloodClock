@@ -1,0 +1,557 @@
+namespace bloodclock
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Tick,
+    Select(u64),
+    Prev,
+    Next,
+    Analog(bool),
+    Background,
+    Flicker,
+    Flames,
+    Drips,
+    Hands(bool),
+    ToggleHands,
+    Lang(Lang),
+    ToggleLang,
+    Menu,
+    CloseMenu,
+    Sound,
+    Quit,
+}
+
+pub struct State {
+    pub cities: Vec<City>,
+    pub now: std.time.Timestamp,
+    pub selected: u64 = 0,
+    pub analog: bool = false,
+    pub ruby: bool = false,
+    pub flicker: bool = true,
+    pub flames_on: bool = true,
+    pub text_drips: bool = true,
+    pub branch_hands: bool = false,
+    pub lang: Lang = .En,
+    pub menu: bool = false,
+    pub muted: bool = false,
+    pub skull: Option<ui.ImageId> = .None,
+    pub flames: Vec<ui.ImageId> = [],
+    pub signal: Option<ui.ImageId> = .None,
+    pub serif: u8 = ui.FACE_SEMIBOLD,
+}
+
+priv fn tr(lang: Lang, it: str, en: str) -> str {
+    match lang {
+        .It => it.clone()
+        .En => en.clone()
+    }
+}
+
+pub fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let count = s.cities.len()
+    match msg {
+        .Tick => cmds.after(std.time.millis(20), Msg.Tick)
+        .Select(i) => { if i < count { s.selected = i } }
+        .Next => s.selected = (s.selected + 1) % count
+        .Prev => s.selected = (s.selected + count - 1) % count
+        .Analog(analog) => s.analog = analog
+        .Background => { if !s.analog || s.menu { s.ruby = !s.ruby } }
+        .Flicker => s.flicker = !s.flicker
+        .Flames => s.flames_on = !s.flames_on
+        .Drips => s.text_drips = !s.text_drips
+        .Hands(branch) => s.branch_hands = branch
+        .ToggleHands => s.branch_hands = !s.branch_hands
+        .Lang(lang) => s.lang = lang
+        .ToggleLang => s.lang = if s.lang == .It { .En } else { .It }
+        .Menu => s.menu = !s.menu
+        .CloseMenu => s.menu = false
+        .Sound => s.muted = !s.muted
+        .Quit => { if s.menu { s.menu = false } else { cmds.quit() } }
+    }
+    move cmds
+}
+
+priv fn label(size: f32, face: u8, ink: ui.Color) -> ui.Style {
+    ui.Style { color: .Some(ink), font: ui.Font.aligned(size, face, .Center) }
+}
+
+priv fn action(active: bool, size: f32) -> ui.Style {
+    ui.Style {
+        radius: 8.0,
+        bg: .Some(if active { ui.Color.from_rgb(0xd41632, 1.0) } else { ui.Color.clear() }),
+        hover_bg: .Some(if active { red() } else { ui.Color.from_rgb(0xffffff, 0.04) }),
+        pressed_bg: .Some(ui.Color.from_rgb(0x703046, 1.0)),
+        color: .Some(if active { ui.Color.from_rgb(0xffffff, 1.0) } else { ui.Color.from_rgb(0xc9bdc0, 1.0) }),
+        font: ui.Font.aligned(size, ui.FACE_SEMIBOLD, .Center),
+    }
+}
+
+priv fn header(s: State, mut v: ui.View<Msg>, compact: bool) {
+    let title = v.style(label(21.0, s.serif, ui.Color.from_rgb(0xebe0cb, 1.0)))
+    let rail = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xffffff, 0.016)),
+        radius: 11.0,
+    })
+    let bw = if compact { 72.0 } else { 88.0 }
+    let size = if compact { 12.0 } else { 13.0 }
+    v.row("header", ui.Box { align: .Center, gap: if compact { 5.0 } else { 7.0 } }) { mut v =>
+        v.canvas("mark", ui.Size { w: 20.0, h: 30.0 }) { mut c, _ =>
+            bead(mut c, ui.canvas.Pt.new(10.0, 19.0), 8.4, 2.05)
+        }
+        if !compact { v.text("title", "BloodClock", title) }
+        v.space()
+        let toggle = v.style(action(false, 12.0))
+        v.row("sound", ui.Box { w: .Hug, pad: ui.Insets.all(8.0), style: toggle }) { mut v =>
+            v.on_click(.Sound)
+            v.describe_label(tr(s.lang, "Suono della goccia (M)", "Drop sound (M)"))
+            v.describe_switch(!s.muted)
+            v.canvas("speaker", ui.Size { w: 20.0, h: 20.0 }) { mut c, _ => speaker(mut c, s.muted) }
+            v.decorative()
+        }
+        v.row("menu", ui.Box { w: .Hug, pad: ui.Insets.all(8.0), style: toggle }) { mut v =>
+            v.on_click(.Menu)
+            v.describe_label(tr(s.lang, "Menù rituale (O)", "Ritual menu (O)"))
+            v.describe_switch(s.menu)
+            v.canvas("icon", ui.Size { w: 20.0, h: 20.0 }) { mut c, _ => menu_icon(mut c, s.menu) }
+            v.decorative()
+        }
+        v.row("faces", ui.Box { w: .Hug, pad: ui.Insets.all(3.0), style: rail }) { mut v =>
+            let digital = v.style(action(!s.analog, size))
+            let roman = v.style(action(s.analog, size))
+            v.button_box("digital", tr(s.lang, "Digitale", "Digital"), .Fixed(bw), .Fixed(32.0), digital, .Analog(false))
+            v.describe_radio(!s.analog)
+            v.button_box("roman", tr(s.lang, "Romano", "Roman"), .Fixed(bw), .Fixed(32.0), roman, .Analog(true))
+            v.describe_radio(s.analog)
+        }
+    }
+}
+
+priv fn bleeding_text(mut v: ui.View<Msg>, key: str, text: str, style: ui.Style, height: f32,
+    time: std.time.TimeOfDay, seed: u64, show_drips: bool) {
+    let width = v.measure_text(text, style.font) + 2.0
+    let ink = v.style(style)
+    let line = style.font.size_pt * 1.16
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(height) }) { mut v =>
+        v.text_box("value", text, .Fixed(width), .Fixed(line), ink)
+        if show_drips {
+            v.canvas("drips", ui.Size { w: width, h: height }) { mut c, _ =>
+                drips(mut c, line * 0.79, time, seed)
+            }
+            v.decorative()
+        }
+    }
+}
+
+priv fn location(s: State, clock: Reading, mut v: ui.View<Msg>, compact: bool) {
+    let title_size = if compact { 20.0 } else { 28.0 }
+    let city = label(title_size, s.serif, ui.Color.from_rgb(0xff3542, 1.0))
+    let info = v.style(label(if compact { 10.0 } else { 12.0 }, ui.FACE_MEDIUM, ui.Color.from_rgb(0xb9a9ae, 1.0)))
+    let arrow = v.style(ui.Style { color: .Some(red()), ..action(false, if compact { 24.0 } else { 30.0 }) })
+    let arrow_h = if compact { 26.0 } else { 34.0 }
+    let name = city_name(s.cities[s.selected], s.lang)
+    v.col("location", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+        v.row("city", ui.Box { align: .Start, w: .Hug, gap: if compact { 4.0 } else { 17.0 } }) { mut v =>
+            v.button_box("prev", "‹", .Fixed(36.0), .Fixed(arrow_h), arrow, .Prev)
+            v.describe_click_label(tr(s.lang, "Città precedente", "Previous city"))
+            bleeding_text(mut v, "name", name, city, 42.0, clock.time, s.selected, s.text_drips)
+            v.button_box("next", "›", .Fixed(36.0), .Fixed(arrow_h), arrow, .Next)
+            v.describe_click_label(tr(s.lang, "Città successiva", "Next city"))
+        }
+        v.row("calendar", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+            v.text("date", clock.date, info)
+            v.text("sep", "·", info)
+            if s.analog {
+                v.text("period", if clock.time.hour < 12 { "AM" } else { "PM" }, info)
+                v.text("div", "·", info)
+            }
+            v.text("offset", clock.offset, info)
+        }
+    }
+}
+
+priv const QUICK_IDS: [str; 4] = ["America/New_York", "Europe/London", "Asia/Tokyo", "Australia/Sydney"]
+
+priv fn shortcuts(s: State, mut v: ui.View<Msg>, compact: bool) {
+    let tile = v.style(action(false, 12.0))
+    let small = if compact { 11.0 } else { 13.0 }
+    let large = if compact { 17.0 } else { 22.0 }
+    let name = label(small, ui.FACE_SEMIBOLD, ui.Color.from_rgb(0xff4952, 1.0))
+    let normal = label(large, ui.FACE_MEDIUM, ui.Color.from_rgb(0xff3744, 1.0))
+    let current = label(large, ui.FACE_SEMIBOLD, ui.Color.from_rgb(0xff6262, 1.0))
+    v.col("world", ui.Box { gap: 1.0 }) { mut v =>
+        let space = v.width() - (if compact { 28.0 } else { 52.0 })
+        v.canvas("line", ui.Size { w: space, h: 9.0 }) { mut c, _ => divider(mut c) }
+        v.decorative()
+        v.row("shortcuts", ui.Box { align: .Center }) { mut v =>
+            for wanted in QUICK_IDS {
+                for i in 0..s.cities.len() {
+                    if s.cities[i].id != wanted { continue }
+                    let local = s.cities[i].zone.date_time_at(s.now)
+                    let digits = std.time.format_civil(local, "%H:%M")
+                    let display = city_name(s.cities[i], s.lang)
+                    v.col_at("pick", i, ui.Box {
+                        h: .Fixed(68.0), gap: 0.0, align: .Center, justify: .Center, style: tile,
+                    }) { mut v =>
+                        v.on_click(.Select(i))
+                        v.describe_click_label(display)
+                        bleeding_text(mut v, "name", display, name, 25.0, local.time, i, s.text_drips)
+                        let style = if i == s.selected { current } else { normal }
+                        bleeding_text(mut v, "time", digits, style, 38.0, local.time, i + 4, s.text_drips)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn face(s: State, clock: Reading, mut v: ui.View<Msg>, width: f32, height: f32) {
+    v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
+        if s.analog {
+            let size = std.num.min(width, height)
+            let bounds = ui.Size { w: size, h: size }
+            v.stack("dial", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
+                if s.skull is .Some(id) {
+                    let art = ui.Size { w: size * 0.55, h: size * 0.55 }
+                    v.col("engraving", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        let ink = v.style(ui.Style { opacity: 0.74 })
+                        v.image_styled("skull", art, id, ink)
+                        v.decorative()
+                    }
+                    if s.flames_on && !s.flames.is_empty() {
+                        let i = fire_index(clock.time) % s.flames.len()
+                        v.col("fire", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                            v.image("flames", ui.Size { w: size * 0.62, h: size * 0.62 }, s.flames[i])
+                            v.decorative()
+                        }
+                    }
+                }
+                v.canvas("roman", bounds) { mut c, _ =>
+                    if s.skull.is_some() { embers(mut c, clock.time, s.flames_on) }
+                    analog(mut c, clock.time, s.branch_hands)
+                }
+                v.canvas("blood", bounds) { mut c, _ =>
+                    liquid(mut c, hand_track(clock.time), size / 400.0, clock.time.nano.to_f32() / 1e9)
+                }
+            }
+            v.describe_image(clock.digits)
+        } else {
+            let w = std.num.min(width * 0.94, height * 440.0 / 290.0)
+            let h = w * 290.0 / 440.0
+            let bounds = ui.Size { w, h }
+            v.stack("digits", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+                if s.signal is .Some(id) {
+                    let pulse = glitch(clock.time, s.flicker)
+                    let ink = v.style(ui.Style { opacity: 0.96 - 0.42 * pulse })
+                    v.image_styled("signal", bounds, id, ink)
+                    v.decorative()
+                }
+                v.canvas("segments", bounds) { mut c, _ => digital(mut c, clock.time, s.flicker) }
+                v.canvas("film", bounds) { mut c, _ => interference(mut c, clock.time, s.flicker) }
+                v.canvas("blood", bounds) { mut c, _ =>
+                    liquid(mut c, number_track(clock.time), w / 440.0, clock.time.nano.to_f32() / 1e9)
+                }
+            }
+            v.describe_image(clock.digits)
+        }
+    }
+}
+
+priv fn menu_toggle(mut v: ui.View<Msg>, key: str, title: str, active: bool,
+    msg: Msg, lang: Lang, compact: bool) {
+    let row_style = v.style(ui.Style {
+        radius: 6.0,
+        bg: .Some(ui.Color.from_rgb(0x160509, 0.92)),
+        hover_bg: .Some(ui.Color.from_rgb(0x28080f, 0.98)),
+        pressed_bg: .Some(ui.Color.from_rgb(0x3f0a16, 1.0)),
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(if active { 0xa61326 } else { 0x3b121b }, 1.0)),
+    })
+    let title_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xe8d9d5, 1.0)),
+        font: ui.Font.aligned(if compact { 12.0 } else { 13.0 }, ui.FACE_MEDIUM, .Left),
+    })
+    let pill = v.style(ui.Style {
+        radius: 5.0,
+        bg: .Some(ui.Color.from_rgb(if active { 0xb50c24 } else { 0x1d1316 }, 1.0)),
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(if active { 0xff4650 } else { 0x4b2a31 }, 1.0)),
+    })
+    let pill_text = v.style(label(10.0, ui.FACE_SEMIBOLD, ui.Color.from_rgb(if active { 0xffffff } else { 0x9c8b90 }, 1.0)))
+    let state_text = if active { tr(lang, "ATTIVO", "ON") } else { tr(lang, "SPENTO", "OFF") }
+    v.row(key, ui.Box {
+        w: .Fill,
+        align: .Center,
+        pad: ui.Insets.xy(11.0, if compact { 6.0 } else { 8.0 }),
+        style: row_style,
+    }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(title)
+        v.describe_switch(active)
+        v.text("label", title, title_style)
+        v.space()
+        v.row("pill", ui.Box {
+            w: .Fixed(if compact { 56.0 } else { 62.0 }),
+            h: .Fixed(22.0),
+            align: .Center,
+            justify: .Center,
+            style: pill,
+        }) { mut v =>
+            v.text("state", state_text, pill_text)
+        }
+    }
+}
+
+priv struct MenuOption {
+    key: str,
+    label: str,
+    msg: Msg,
+}
+
+priv fn menu_choice(mut v: ui.View<Msg>, key: str, title: str, first: MenuOption,
+    second: MenuOption, first_active: bool, compact: bool) {
+    let row_style = v.style(ui.Style {
+        radius: 6.0,
+        bg: .Some(ui.Color.from_rgb(0x160509, 0.92)),
+        border_w: 1.0,
+        border: .Some(ui.Color.from_rgb(0x4c141f, 1.0)),
+    })
+    let rail = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x090204, 1.0)),
+        radius: 6.0,
+    })
+    let title_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xe8d9d5, 1.0)),
+        font: ui.Font.aligned(if compact { 12.0 } else { 13.0 }, ui.FACE_MEDIUM, .Left),
+    })
+    let bw = if compact { 66.0 } else { 74.0 }
+    let size = if compact { 11.0 } else { 12.0 }
+    v.row(key, ui.Box {
+        w: .Fill,
+        align: .Center,
+        pad: ui.Insets.xy(11.0, if compact { 5.0 } else { 7.0 }),
+        style: row_style,
+    }) { mut v =>
+        v.text("label", title, title_style)
+        v.space()
+        v.row("group", ui.Box { w: .Hug, pad: ui.Insets.all(2.0), style: rail }) { mut v =>
+            let a = v.style(action(first_active, size))
+            let b = v.style(action(!first_active, size))
+            v.button_box(first.key, first.label, .Fixed(bw), .Fixed(26.0), a, move first.msg)
+            v.describe_radio(first_active)
+            v.button_box(second.key, second.label, .Fixed(bw), .Fixed(26.0), b, move second.msg)
+            v.describe_radio(!first_active)
+        }
+    }
+}
+
+priv fn menu_overlay(s: State, mut v: ui.View<Msg>, width: f32, height: f32, compact: bool) {
+    let layer_style = v.style(ui.Style { overlay: true, blocks_input: true })
+    let scrim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x050002, 0.78)) })
+    let panel_bg = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x0b0205, 0.97)),
+        radius: 10.0,
+    })
+    let panel_w = std.num.min(368.0, width - (if compact { 20.0 } else { 52.0 }))
+    let panel_h = std.num.min(if compact { 300.0 } else { 476.0 }, height - (if compact { 20.0 } else { 48.0 }))
+    let title_style = v.style(label(if compact { 18.0 } else { 22.0 }, s.serif, ui.Color.from_rgb(0xff3542, 1.0)))
+    let close_style = v.style(ui.Style { color: .Some(red()), ..action(false, 16.0) })
+    let hint_style = v.style(label(10.0, ui.FACE_MEDIUM, ui.Color.from_rgb(0x9b898e, 1.0)))
+    v.stack("menu_layer", ui.Box { w: .Fill, h: .Fill, style: layer_style }) { mut v =>
+        v.rect("scrim", ui.Box { w: .Fill, h: .Fill, style: scrim })
+        v.on_click(.CloseMenu)
+        v.describe_click_label(tr(s.lang, "Chiudi menù", "Close menu"))
+        v.col("dialog_wrap", ui.Box {
+            w: .Fill,
+            h: .Fill,
+            align: .Center,
+            justify: .Center,
+            pad: ui.Insets.all(if compact { 10.0 } else { 24.0 }),
+        }) { mut v =>
+            v.stack("menu_panel", ui.Box { w: .Fixed(panel_w), h: .Fixed(panel_h), style: panel_bg }) { mut v =>
+                v.describe_dialog()
+                v.canvas("menu_frame", ui.Size { w: panel_w, h: panel_h }) { mut c, _ => panel_frame(mut c, compact) }
+                v.decorative()
+                let px = if compact { 14.0 } else { 20.0 }
+                let py = if compact { 12.0 } else { 18.0 }
+                v.col("menu_body", ui.Box {
+                    w: .Fill,
+                    h: .Fill,
+                    pad: ui.Insets.xy(px, py),
+                    gap: if compact { 6.0 } else { 10.0 },
+                }) { mut v =>
+                    v.row("menu_head", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        v.canvas("drop", ui.Size { w: 14.0, h: 20.0 }) { mut c, _ =>
+                            bead(mut c, ui.canvas.Pt.new(7.0, 13.0), 5.6, 1.9)
+                        }
+                        v.decorative()
+                        v.text("heading", tr(s.lang, "Rituale", "Ritual"), title_style)
+                        v.describe_heading()
+                        v.space()
+                        v.button_box("close", "✕", .Fixed(30.0), .Fixed(30.0), close_style, .CloseMenu)
+                        v.describe_click_label(tr(s.lang, "Chiudi", "Close"))
+                    }
+                    v.canvas("menu_rule", ui.Size { w: panel_w - 2.0 * px, h: 9.0 }) { mut c, _ => divider(mut c) }
+                    v.decorative()
+                    v.scroll("menu_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.col("menu_items", ui.Box { w: .Fill, gap: if compact { 5.0 } else { 7.0 } }) { mut v =>
+                            menu_choice(
+                                mut v, "lang_row", tr(s.lang, "Lingua", "Language"),
+                                MenuOption { key: "lang_en", label: "English", msg: .Lang(.En) },
+                                MenuOption { key: "lang_it", label: "Italiano", msg: .Lang(.It) },
+                                s.lang == .En, compact,
+                            )
+                            menu_choice(
+                                mut v, "hands_row", tr(s.lang, "Lancette", "Hands"),
+                                MenuOption { key: "hands_sword", label: tr(s.lang, "Spade", "Swords"), msg: .Hands(false) },
+                                MenuOption { key: "hands_branch", label: tr(s.lang, "Rami", "Branches"), msg: .Hands(true) },
+                                !s.branch_hands, compact,
+                            )
+                            menu_toggle(mut v, "sound_opt", tr(s.lang, "Suono goccia", "Drop sound"), !s.muted, .Sound, s.lang, compact)
+                            menu_toggle(mut v, "flicker_opt", tr(s.lang, "Sfarfallio CRT", "CRT flicker"), s.flicker, .Flicker, s.lang, compact)
+                            menu_toggle(mut v, "flames_opt", tr(s.lang, "Fiamme e braci", "Skull flames"), s.flames_on, .Flames, s.lang, compact)
+                            menu_toggle(mut v, "drips_opt", tr(s.lang, "Gocce sul testo", "Dripping text"), s.text_drips, .Drips, s.lang, compact)
+                            menu_toggle(mut v, "ruby_opt", tr(s.lang, "Sfondo rubino", "Ruby backdrop"), s.ruby, .Background, s.lang, compact)
+                        }
+                    }
+                    if !compact {
+                        v.text_box("hint", tr(s.lang, "O Menù · L Lingua · M Suono · Esc Chiudi", "O Menu · L Lang · M Sound · Esc Close"), .Fill, .Fixed(16.0), hint_style)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let width = v.width()
+    let height = v.height()
+    let compact = width < 454.0 || height < 450.0
+    let px = if compact { 14.0 } else { 26.0 }
+    let py = if compact { 12.0 } else { 22.0 }
+    let gap = if compact { 5.0 } else { 11.0 }
+    let footer = height >= 530.0 && width >= 300.0 && s.cities.len() > 1
+    let reserved = 2.0 * py + 38.0 + 66.0 + gap * 2.0 + (if footer { gap + 78.0 } else { 0.0 })
+    let avail = std.num.max(60.0, height - reserved)
+    let bg = if !s.analog && s.ruby { 0x560516u32 } else { 0x000000u32 }
+    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(bg, 1.0)) })
+    let clock = reading(s.cities[s.selected].zone, s.now, s.lang)
+    v.stack("frame", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.canvas("thorns", ui.Size { w: width, h: height }) { mut c, _ => frame(mut c, compact) }
+        v.decorative()
+        v.col("clock", ui.Box {
+            h: .Fill, align: .Center, pad: ui.Insets.xy(px, py), gap,
+        }) { mut v =>
+            v.describe_locale(tr(s.lang, "it", "en"))
+            v.key(.Left, ui.Mods {}, .Prev)
+            v.key(.Right, ui.Mods {}, .Next)
+            v.key(.Home, ui.Mods {}, .Select(0))
+            v.key(.Char { ch: 'd' }, ui.Mods {}, .Analog(false))
+            v.key(.Char { ch: 'a' }, ui.Mods {}, .Analog(true))
+            v.key(.Char { ch: 'r' }, ui.Mods {}, .Background)
+            v.key(.Char { ch: 'f' }, ui.Mods {}, .Flicker)
+            v.key(.Char { ch: 'm' }, ui.Mods {}, .Sound)
+            v.key(.Char { ch: 'o' }, ui.Mods {}, .Menu)
+            v.key(.Char { ch: 'l' }, ui.Mods {}, .ToggleLang)
+            v.key(.Char { ch: 'b' }, ui.Mods {}, .Flames)
+            v.key(.Char { ch: 'h' }, ui.Mods {}, .ToggleHands)
+            v.key(.Char { ch: 'g' }, ui.Mods {}, .Drips)
+            v.key(.Escape, ui.Mods {}, .Quit)
+            header(s, mut v, compact)
+            location(s, clock, mut v, compact)
+            face(s, clock, mut v, std.num.max(60.0, width - 2.0 * px), avail)
+            if footer { shortcuts(s, mut v, compact) }
+        }
+        if s.menu { menu_overlay(s, mut v, width, height, compact) }
+    }
+}
+
+pub fn apply_flags(mut s: State, args: Vec<str>) {
+    s.analog = args.contains("--analog")
+    s.ruby = args.contains("--red")
+    s.flicker = !args.contains("--steady")
+    s.flames_on = !args.contains("--no-flames")
+    s.text_drips = !args.contains("--no-drips")
+    s.branch_hands = args.contains("--branches")
+    s.lang = if args.contains("--it") { .It } else { .En }
+    s.menu = args.contains("--menu")
+    s.muted = args.contains("--mute")
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemEnv, DropAudio } {
+        let args = std.os.args()
+        let headless = args.contains("--headless-render")
+        let preview = args.contains("--sample") && headless
+        let now = if preview {
+            std.time.parse_rfc3339("2026-12-31T09:08:37.660Z") ?? std.sys.Clock.wall()
+        } else { std.sys.Clock.wall() }
+        let state = State { cities: world(), now }
+        apply_flags(mut state, args)
+        let width = 540.0f32
+        let height = 680.0f32
+        let window = ui.Window.open(width, height, "BloodClock", .Dark, .Standard { min_w_pt: 300.0, min_h_pt: 340.0 })
+        if !window.is_open() { return 2 }
+        defer window.close()
+        load_art(mut state, mut window)
+        if !headless && !state.muted { state.muted = !start_audio() }
+        defer DropAudio.close()
+        let scene = ui.Scene.new<Msg>(width, height)
+        ui.dispatch_with(mut scene, mut state, .Tick, draw, on)
+        window.run_with(mut scene, mut state, 16, draw, { mut s, move msg, move cmds =>
+            if msg is .Tick && !preview {
+                if advance(mut s, std.sys.Clock.wall()) && !headless { DropAudio.play() }
+            }
+            if msg is .Sound && !headless {
+                if s.muted {
+                    if !start_audio() { return move cmds }
+                } else { DropAudio.close() }
+            }
+            on(mut s, move msg, move cmds)
+        })
+        0
+    }
+}
+
+/// Resolve assets next to the project's target directory, including when
+/// launched from a different directory. "blood run" can use the project cwd.
+pub fn asset(file: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let exe = std.sys.Fs.read_link("/proc/self/exe") ?? ""
+    let bin = std.path.parent(exe) ?? "."
+    let root = std.path.parent(bin) ?? "."
+    let relative = std.path.join("assets", file)
+    std.sys.Fs.read_regular_bounded(std.path.join(root, relative), limit) catch {
+        std.sys.IoError { .. } => std.sys.Fs.read_regular_bounded(relative, limit)?
+    }
+}
+
+pub fn artwork(file: str) -> image.Image needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let bytes = asset(file, 6_291_456)?
+    image.png_decode(bytes.view_of(), image.Caps { max_pixels: 2_000_000, ..image.Caps.default() }, .Libpng)?
+}
+
+priv fn texture(mut window: ui.Window, file: str) -> Option<ui.ImageId> needs { ui.WindowHost, std.sys.Fs } {
+    let .Some(img) = (try artwork(file)).ok() else { return .None }
+    if file == "signal.png" {
+        // Blend the black surround into either dial colour at upload time.
+        let w = img.w.to_u64()
+        let h = img.h.to_u64()
+        for y in 0..h {
+            let fy = y.to_f32() / h.to_f32()
+            let vertical = std.f32.smoothstep(0.39, 0.77, fy) * std.f32.smoothstep(1.0, 0.87, fy)
+            for x in 0..w {
+                let edge = std.num.min(x, w - x - 1).to_f32() / w.to_f32()
+                let opacity = vertical * std.f32.smoothstep(0.0, 0.24, edge)
+                img.pixels[(y * w + x) * 4 + 3] = (255.0 * opacity).to_u8()
+            }
+        }
+    }
+    let id = window.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+    if id.is_none() { .None } else { .Some(id) }
+}
+
+pub fn load_art(mut s: State, mut window: ui.Window) needs { ui.WindowHost, std.sys.Fs } {
+    s.skull = texture(mut window, "skull.png")
+    if s.skull.is_some() { s.flames = load_flames(mut window) }
+    s.signal = texture(mut window, "signal.png")
+    if window.font(ui.FACE_USER, "Liberation Serif", 4) { s.serif = ui.FACE_USER }
+}

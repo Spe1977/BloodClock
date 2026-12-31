@@ -1,0 +1,51 @@
+namespace bloodclock
+
+test "one sound per splash, without replay on redraw, unmute or resume" {
+    let second = 1_000_000_000i64
+    let s = State { cities: [], now: std.time.Timestamp { ns: 800_000_000 } }
+    assert !advance(mut s, std.time.Timestamp { ns: 819_999_999 })
+    assert advance(mut s, std.time.Timestamp { ns: 820_000_000 })
+    assert !advance(mut s, std.time.Timestamp { ns: 820_000_000 })
+    assert !advance(mut s, std.time.Timestamp { ns: second })
+    s.muted = true
+    assert !advance(mut s, std.time.Timestamp { ns: second + 830_000_000 })
+    s.muted = false
+    assert !advance(mut s, std.time.Timestamp { ns: second + 850_000_000 })
+    assert !advance(mut s, std.time.Timestamp { ns: 10 * second + 840_000_000 })
+    assert !advance(mut s, std.time.Timestamp { ns: 9 * second + 800_000_000 })
+    assert advance(mut s, std.time.Timestamp { ns: 9 * second + 835_000_000 })
+}
+
+test "slow UI ticks keep a single sound across minute changes" {
+    let s = State { cities: [], now: std.time.Timestamp { ns: 57_000_000_000 } }
+    let sounds = 0u64
+    for i: i64 in 1..161 {
+        if advance(mut s, std.time.Timestamp { ns: 57_000_000_000 + i * 37_500_000 }) {
+            sounds = sounds + 1
+        }
+    }
+    assert sounds == 6
+}
+
+test "the packaged drop fits the playback budget and is an audible mono WAV" {
+    provide { std.sys.SystemFs } {
+        let wav = asset("drop.wav", 192_000)?
+        assert wav.len() >= 44 && wav.len() < 96_000
+        assert wav.byte(0) == 82 && wav.byte(1) == 73 && wav.byte(2) == 70 && wav.byte(3) == 70
+        assert wav.byte(8) == 87 && wav.byte(9) == 65 && wav.byte(10) == 86 && wav.byte(11) == 69
+        assert wav.byte(22) == 1 && wav.byte(34) == 16
+        let loud = 0u64
+        for i in 64..(wav.len() / 2) {
+            let high = wav.byte(i * 2 + 1)
+            if high > 3 && high < 252 { loud = loud + 1 }
+        }
+        assert loud > 160
+        // Confirm the crypt reverb tail rings well past 200 ms (sample 9600).
+        let tail = 0u64
+        for i in 9622..(wav.len() / 2) {
+            let high = wav.byte(i * 2 + 1)
+            if high > 0 && high < 255 { tail = tail + 1 }
+        }
+        assert tail > 400
+    }
+}

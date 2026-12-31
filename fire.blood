@@ -1,0 +1,127 @@
+namespace bloodclock
+
+pub const FIRE_SIZE: u64 = 192
+pub const FIRE_FRAMES: u64 = 100
+priv const FIRE_ROWS: u64 = 8
+priv const FIRE_COLS: u64 = 64
+priv const FIRE_LOOP_NS: u64 = 5_000_000_000
+
+/// Eight repeating rows of rising heat make a calm 5-second fireplace loop
+/// (20 fps, 12 exact cycles per minute). Quintic interpolation and stretched
+/// ridged octaves mimic lazy buoyant hearth convection instead of a jet.
+pub fn flame_grid() -> Vec<f32> {
+    let wind: Vec<f32> = []
+    let rng = std.rand.seeded(713)
+    for _ in 0..(FIRE_COLS * FIRE_ROWS) { wind.push(rng.range_f32(-1.0, 1.0)) }
+    move wind
+}
+
+priv fn fade(u: f32) -> f32 {
+    u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+}
+
+priv fn gust(grid: [f32], x: f32, y: f32) -> f32 {
+    let u = 1024.0 + x
+    let v = 1024.0 + y
+    let a = u.to_u64() % FIRE_COLS
+    let b = (a + 1) % FIRE_COLS
+    let top = (v.to_u64() % FIRE_ROWS) * FIRE_COLS
+    let bottom = ((v.to_u64() + 1) % FIRE_ROWS) * FIRE_COLS
+    let k = fade(u.fract())
+    let t = fade(v.fract())
+    std.f32.lerp(
+        std.f32.lerp(grid[top + a], grid[top + b], k),
+        std.f32.lerp(grid[bottom + a], grid[bottom + b], k),
+        t,
+    )
+}
+
+/// Local coordinates match the engraving at 400 dial units. Slow draft sway,
+/// rolling eddies, stretched tongues and low-frequency puffing reproduce a
+/// hearth fire while keeping the skull and outer border clear.
+priv fn heat(grid: [f32], x: f32, y: f32, t: f32, phase_rad: f32) -> f32 {
+    let edge_x = std.f32.smoothstep(122.0, 102.0, x.abs())
+    let edge_top = std.f32.smoothstep(-122.0, -108.0, y)
+    let edge_bot = std.f32.smoothstep(118.0, 88.0, y)
+    let box_fade = edge_x * edge_top * edge_bot
+    if box_fade <= 0.001 { return 0.0 }
+    let jaw = std.f32.smoothstep(0.0, 50.0, y)
+    let lift = std.f32.smoothstep(54.0, -98.0, y)
+    let sway = (phase_rad + y * 0.022).sin() * 6.5 + (2.0 * phase_rad - y * 0.036 + 1.2).sin() * 3.0
+    let shifted_x = x + sway * lift
+    let sides = shifted_x.abs() / (54.0 - 17.0 * jaw)
+    let height = (y + 3.0) / 71.0
+    let skull_r = (sides * sides + height * height).sqrt()
+    if skull_r < 0.64 { return 0.0 }
+    // Slow Kelvin-Helmholtz rolling warp across a 5-second fireplace cycle.
+    let w1 = gust(grid, shifted_x * 0.038, y * 0.026 + t)
+    let w2 = gust(grid, (x - sway * 0.4 * lift) * 0.072 + 17.0, y * 0.042 + t)
+    let dx = x + (10.0 + 11.0 * lift) * w1 + (4.0 + 4.5 * lift) * w2
+    let dy = y + (4.5 + 5.5 * lift) * w2
+    let broad = gust(grid, dx * 0.068 + 7.0, dy * 0.028 + t)
+    let tongues = 1.0 - gust(grid, dx * 0.118 + 29.0, dy * 0.046 + 2.0 * t).abs()
+    let wisps = 1.0 - gust(grid, dx * 0.22 + 43.0, dy * 0.088 + 2.0 * t).abs()
+    let fine = gust(grid, dx * 0.38 + 11.0, dy * 0.14 + 3.0 * t)
+    let n = broad * 0.34 + (tongues - 0.38) * 0.56 + (wisps - 0.42) * 0.28 + fine * 0.14
+    let reach = std.num.max(0.10, 0.18 + 0.30 * lift + (0.14 + 0.22 * lift) * n)
+    let fall = std.num.max(0.0, 1.0 - std.num.max(0.0, skull_r - 0.88) / reach)
+    if fall <= 0.0 { return 0.0 }
+    let inner = std.f32.smoothstep(0.68, 1.02, skull_r)
+    let erosion = (1.0 - tongues) * 0.40 + (1.0 - wisps) * 0.24
+    let breath = 0.90 + 0.10 * (2.0 * phase_rad + w1 * 2.1 + y * 0.02).sin()
+    let glow = (fall * 1.44 + 0.26 * n - erosion * (0.28 + 0.62 * (1.0 - fall))) * inner * box_fade * breath
+    let intensity = std.num.max(0.0, glow)
+    if intensity < 0.95 { intensity } else { 0.95 + (intensity - 0.95) * 0.42 }
+}
+
+/// Straight-alpha sRGB blackbody ramp: smoky crimson through scarlet and
+/// amber to narrow gold-ivory cores only inside the hottest shear ridges.
+pub fn flame(grid: [f32], index: u64) -> std.bytes.Bytes {
+    let pixels = std.bytes.Bytes.with_capacity(FIRE_SIZE * FIRE_SIZE * 4)
+    let t = index.to_f32() * FIRE_ROWS.to_f32() / FIRE_FRAMES.to_f32()
+    let phase_rad = index.to_f32() * std.f32.TAU / FIRE_FRAMES.to_f32()
+    let pitch = 248.0 / FIRE_SIZE.to_f32()
+    for row in 0..FIRE_SIZE {
+        let y = (row.to_f32() + 0.5) * pitch - 124.0
+        for col in 0..FIRE_SIZE {
+            if row == 0 || col == 0 || row + 1 == FIRE_SIZE || col + 1 == FIRE_SIZE {
+                pixels.push_byte(0)
+                pixels.push_byte(0)
+                pixels.push_byte(0)
+                pixels.push_byte(0)
+                continue
+            }
+            let x = (col.to_f32() + 0.5) * pitch - 124.0
+            let f = heat(grid, x, y, t, phase_rad)
+            let mid = std.f32.smoothstep(0.32, 0.85, f)
+            let amber = std.f32.smoothstep(0.62, 1.12, f)
+            let ivory = std.f32.smoothstep(1.02, 1.42, f)
+            let r = 125.0 + 95.0 * std.f32.smoothstep(0.08, 0.36, f) + 35.0 * mid
+            let g = 4.0 + 14.0 * std.f32.smoothstep(0.10, 0.42, f) + 77.0 * mid * mid + 105.0 * amber * amber + 44.0 * ivory
+            let b = 6.0 + 4.0 * std.f32.smoothstep(0.10, 0.42, f) + 4.0 * mid + 40.0 * amber * amber + 98.0 * ivory * ivory
+            let a = 244.0 * std.f32.smoothstep(0.10, 0.88, f)
+            pixels.push_byte(std.num.clamp(r, 0.0, 255.0).to_u8())
+            pixels.push_byte(std.num.clamp(g, 0.0, 255.0).to_u8())
+            pixels.push_byte(std.num.clamp(b, 0.0, 255.0).to_u8())
+            pixels.push_byte(std.num.clamp(a, 0.0, 255.0).to_u8())
+        }
+    }
+    move pixels
+}
+
+pub fn load_flames(mut window: ui.Window) -> Vec<ui.ImageId> needs { ui.WindowHost } {
+    let grid = flame_grid()
+    let frames: Vec<ui.ImageId> = []
+    for i in 0..FIRE_FRAMES {
+        let pixels = flame(grid.view_of(), i)
+        let id = window.upload_image(pixels.view_of(), FIRE_SIZE, FIRE_SIZE)
+        if id.is_none() { break }
+        frames.push(id)
+    }
+    move frames
+}
+
+pub fn fire_index(t: std.time.TimeOfDay) -> u64 {
+    let ns = (t.second.to_u64() * 1_000_000_000 + t.nano.to_u64()) % FIRE_LOOP_NS
+    ns * FIRE_FRAMES / FIRE_LOOP_NS
+}

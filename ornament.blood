@@ -1,0 +1,236 @@
+namespace bloodclock
+
+/// A forged thorn in each axis of a corner. Mirroring the basis keeps the
+/// scrollwork the same weight on wide and narrow windows.
+priv fn thorn(mut c: ui.canvas.Ctx, base: ui.canvas.Pt, dx: f32, dy: f32, vertical: bool) {
+    let edge = ui.Color.from_rgb(0xff2631, 1.0)
+    let shade = ui.Color.from_rgb(0x700012, 1.0)
+    let ash = ui.Color.from_rgb(0xff9980, 1.0)
+    let a = if vertical { 0.0 } else { dx }
+    let b = if vertical { dy } else { 0.0 }
+    let x = dx - a
+    let y = dy - b
+    let root = base.translate(4.0 * a + x, 4.0 * b + y)
+    let hook = root.translate(15.0 * a + 8.0 * x, 15.0 * b + 8.0 * y)
+    let tip = root.translate(70.0 * a + x, 70.0 * b + y)
+    let crest = root.translate(23.0 * a + 4.0 * x, 23.0 * b + 4.0 * y)
+    c.tri(root, hook, crest, shade, edge, shade, 0)
+    c.tri(hook, tip, crest, edge, edge, shade, 0)
+    c.quad_bezier(root, hook, tip, stroke(edge, 1.0))
+    c.quad_bezier(base, hook.translate(-8.0 * a, -8.0 * b), tip, stroke(shade, 2.3))
+    c.line(crest, crest.translate(12.0 * a - 2.0 * x, 12.0 * b - 2.0 * y), stroke(ash, 0.7))
+    let point = root.translate(41.0 * a + 13.0 * x, 41.0 * b + 13.0 * y)
+    c.tri(crest, point, crest.translate(9.0 * a, 9.0 * b), shade, edge, edge, 0)
+    c.quad_bezier(hook, point.translate(-12.0 * a, -12.0 * b), point, stroke(edge, 0.9))
+    let barb = root.translate(12.0 * a + 15.0 * x, 12.0 * b + 15.0 * y)
+    c.quad_bezier(hook, base.translate(a + 22.0 * x, b + 22.0 * y), barb, stroke(edge, 1.3))
+    dot(mut c, barb, 1.3, edge)
+}
+
+/// Faceted lozenges at the mitres and at each midpoint.
+priv fn gem(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, x: f32, y: f32) {
+    let a = p.translate(-x, -y)
+    let b = p.translate(x, y)
+    let shade = ui.Color.from_rgb(0x72000f, 1.0)
+    c.tri(a, p.translate(-y * 0.46, x * 0.46), b, shade, red(), shade, 0)
+    c.tri(a, p.translate(y * 0.46, -x * 0.46), b, red(), ui.Color.from_rgb(0xff9175, 1.0), red(), 0)
+}
+
+pub fn frame(mut c: ui.canvas.Ctx, compact: bool) {
+    let w = c.bounds.w
+    let h = c.bounds.h
+    let k = if compact { 0.57f32 } else { 1.0 }
+    let dark = ui.Color.from_rgb(0x790010, 1.0)
+    let ink = ui.Color.from_rgb(0xe91026, 1.0)
+    for (inset, colour, weight) in [(3.5f32, dark, 4.0f32), (3.0, ink, 1.0), (8.5, dark, 1.0)] {
+        let d = k * inset
+        let tl = ui.canvas.Pt.new(d, d)
+        let br = ui.canvas.Pt.new(w - d, h - d)
+        let tr = ui.canvas.Pt.new(br.x, tl.y)
+        let bl = ui.canvas.Pt.new(tl.x, br.y)
+        let line = stroke(colour, k * weight)
+        c.line(tl, tr, line)
+        c.line(tr, br, line)
+        c.line(br, bl, line)
+        c.line(bl, tl, line)
+    }
+    for i in [-1.0f32, 1.0f32] {
+        let x = if i > 0.0 { 0.0 } else { w }
+        let p = ui.canvas.Pt.new(x + i * k * 9.0, h * 0.5)
+        for j in [-1.0f32, 1.0f32] {
+            let y = if j > 0.0 { 0.0 } else { h }
+            let a = i * k
+            let b = j * k
+            let corner = ui.canvas.Pt.new(x + a * 4.0, y + b * 4.0)
+            thorn(mut c, corner, a, b, true)
+            thorn(mut c, corner, a, b, false)
+            gem(mut c, corner.translate(8.7 * a, 8.7 * b), 7.4 * a, 7.4 * b)
+            let finial = p.translate(a * 9.0, b * 23.0)
+            c.quad_bezier(p, finial, p.translate(0.0, b * 81.0), stroke(ink, k))
+            c.tri(p.translate(0.0, b * 23.0), finial, p.translate(0.0, 8.0 * b), dark, ink, ink, 0)
+            c.quad_bezier(p.translate(0.0, 36.0 * b), p.translate(5.0 * a, 5.0 * b),
+                p.translate(11.0 * a, 0.0), stroke(ink, k))
+            let crown = ui.canvas.Pt.new(0.5 * w, y + 9.0 * b)
+            c.quad_bezier(crown.translate(0.0, 6.0 * b), crown.translate(17.0 * a, -7.0 * b),
+                crown.translate(56.0 * a, 0.0), stroke(ink, k))
+            if i > 0.0 { gem(mut c, crown, 0.0, 7.5 * b) }
+        }
+        gem(mut c, p, 0.0, 12.0 * k)
+        // Drops hang from the upper rail, clear of the controls below.
+        for n: u64 in 0..4 {
+            let at = (76.0 + n.to_f32() * 9.0) * i * k
+            let lip = ui.canvas.Pt.new(x + at, 8.0 * k)
+            let reach = (4.0 + ((n * 7 + (if i < 0.0 { 2u64 } else { 1u64 })) % 8).to_f32()) * k
+            let tip = lip.translate(0.0, reach)
+            c.tri(lip.translate(-4.0 * k, 0.0), lip.translate(4.0 * k, 0.0),
+                lip.translate(0.0, 3.5 * k), dark, dark, ink, 0)
+            c.line(lip, tip, stroke(ink, 1.2 * k))
+            dot(mut c, tip, reach * 0.115 + 0.5 * k, ink)
+            dot(mut c, tip.translate(-0.4 * k, -0.5 * k), 0.42 * k, ui.Color.from_rgb(0xff9a81, 1.0))
+        }
+        let drip = ui.canvas.Pt.new(x + 12.1 * k * i, 57.0 * k)
+        c.line(drip.translate(0.0, -17.0 * k), drip, stroke(ink, 1.7 * k))
+        bead(mut c, drip, 2.55 * k, 3.8)
+        let small = drip.translate(4.4 * k * i, -15.0 * k)
+        c.line(small.translate(0.0, -9.0 * k), small, stroke(ink, k))
+        dot(mut c, small, 1.25 * k, red())
+    }
+}
+
+pub fn divider(mut c: ui.canvas.Ctx) {
+    let w = c.bounds.w
+    let mid = ui.canvas.Pt.new(w * 0.5, 4.5)
+    let ink = ui.Color.from_rgb(0x8d0017, 1.0)
+    for side in [-1.0f32, 1.0f32] {
+        let tip = mid.translate(side * (w * 0.5 - 2.5), 0.0)
+        let lip = mid.translate(side * 7.0, 0.0)
+        c.line(lip, tip, stroke(ink, 0.85))
+        c.tri(lip, lip.translate(side * 54.0, 0.0), lip.translate(side * 11.0, -2.6), ink, ink, red(), 0)
+        c.tri(lip, lip.translate(side * 28.0, 0.0), lip.translate(side * 7.0, 2.2), ink, ink, red(), 0)
+        gem(mut c, tip, 2.5, 0.0)
+    }
+    gem(mut c, mid, 0.0, 4.4)
+}
+
+pub fn speaker(mut c: ui.canvas.Ctx, muted: bool) {
+    let ink = if muted { ui.Color.from_rgb(0xc9bdc0, 1.0) } else { red() }
+    let origin = ui.canvas.Pt.new(10.0, 10.0)
+    c.line(origin.translate(-6.0, -2.0), origin.translate(-6.0, 2.0), stroke(ink, 4.0))
+    c.tri_solid(origin.translate(-8.0, 0.0), origin.translate(-1.0, -7.0), origin.translate(-1.0, 7.0), ink, 0)
+    if muted {
+        for side in [-1.0f32, 1.0f32] {
+            c.line(origin.translate(2.0, 2.8 * side), origin.translate(8.0, -2.8 * side), stroke(ink, 1.7))
+        }
+    } else {
+        for r in [4.5f32, 8.0f32] { c.arc(origin, r, -0.83, 0.83, stroke(ink, 1.7)) }
+    }
+}
+
+pub fn menu_icon(mut c: ui.canvas.Ctx, open: bool) {
+    let origin = ui.canvas.Pt.new(10.0, 10.0)
+    if open {
+        let ink = red()
+        let dark = ui.Color.from_rgb(0x880015, 1.0)
+        for side in [-1.0f32, 1.0f32] {
+            c.line(origin.translate(-6.0, -6.0 * side), origin.translate(6.0, 6.0 * side), stroke(dark, 2.8))
+            c.line(origin.translate(-5.8, -5.8 * side), origin.translate(5.8, 5.8 * side), stroke(ink, 1.5))
+        }
+        gem(mut c, origin, 0.0, 2.6)
+    } else {
+        // Demonic Gothic eye with glowing crimson iris and vertical slit pupil.
+        let left = ui.canvas.Pt.new(1.8, 10.0)
+        let right = ui.canvas.Pt.new(18.2, 10.0)
+        let top = ui.canvas.Pt.new(10.0, 4.4)
+        let bottom = ui.canvas.Pt.new(10.0, 15.6)
+        let sclera = ui.Color.from_rgb(0x140005, 1.0)
+        let rim = ui.Color.from_rgb(0x6e000f, 1.0)
+        let lid = ui.Color.from_rgb(0xe8142a, 1.0)
+        c.tri_solid(left, top, right, sclera, 0)
+        c.tri_solid(left, bottom, right, sclera, 0)
+        // Outer thorny lashes & upper spine lashes.
+        c.line(left, ui.canvas.Pt.new(0.8, 9.2), stroke(lid, 1.15))
+        c.line(right, ui.canvas.Pt.new(19.2, 9.2), stroke(lid, 1.15))
+        c.line(ui.canvas.Pt.new(6.8, 6.6), ui.canvas.Pt.new(5.6, 4.6), stroke(lid, 1.0))
+        c.line(ui.canvas.Pt.new(10.0, 5.6), ui.canvas.Pt.new(10.0, 3.2), stroke(lid, 1.05))
+        c.line(ui.canvas.Pt.new(13.2, 6.6), ui.canvas.Pt.new(14.4, 4.6), stroke(lid, 1.0))
+        // Glowing iris and vertical slit pupil.
+        dot(mut c, origin, 4.0, ui.Color.from_rgb(0x8c0414, 1.0))
+        dot(mut c, origin, 3.0, red())
+        let p_top = ui.canvas.Pt.new(10.0, 6.6)
+        let p_bot = ui.canvas.Pt.new(10.0, 13.4)
+        let p_l = ui.canvas.Pt.new(9.1, 10.0)
+        let p_r = ui.canvas.Pt.new(10.9, 10.0)
+        c.tri_solid(p_top, p_l, p_bot, ui.Color.from_rgb(0x050002, 1.0), 0)
+        c.tri_solid(p_top, p_r, p_bot, ui.Color.from_rgb(0x050002, 1.0), 0)
+        dot(mut c, ui.canvas.Pt.new(8.6, 8.5), 0.85, ui.Color.from_rgb(0xffe6da, 1.0))
+        // Curved Gothic eyelids framed over the sclera and lashes.
+        c.quad_bezier(left, top, right, stroke(rim, 2.3))
+        c.quad_bezier(left, bottom, right, stroke(rim, 2.0))
+        c.quad_bezier(left, top, right, stroke(lid, 1.25))
+        c.quad_bezier(left, bottom, right, stroke(lid, 1.15))
+    }
+}
+
+pub fn panel_frame(mut c: ui.canvas.Ctx, compact: bool) {
+    let w = c.bounds.w
+    let h = c.bounds.h
+    let k = if compact { 0.42f32 } else { 0.54 }
+    let dark = ui.Color.from_rgb(0x790010, 1.0)
+    let ink = ui.Color.from_rgb(0xe91026, 1.0)
+    let inner = ui.Color.from_rgb(0x50000b, 1.0)
+    for (inset, colour, weight) in [(2.5f32, dark, 3.2f32), (2.2, ink, 1.0), (7.5, inner, 0.9)] {
+        let d = k * inset
+        let tl = ui.canvas.Pt.new(d, d)
+        let br = ui.canvas.Pt.new(w - d, h - d)
+        let tr = ui.canvas.Pt.new(br.x, tl.y)
+        let bl = ui.canvas.Pt.new(tl.x, br.y)
+        let line = stroke(colour, k * weight)
+        c.line(tl, tr, line)
+        c.line(tr, br, line)
+        c.line(br, bl, line)
+        c.line(bl, tl, line)
+    }
+    for i in [-1.0f32, 1.0f32] {
+        let x = if i > 0.0 { 0.0 } else { w }
+        for j in [-1.0f32, 1.0f32] {
+            let y = if j > 0.0 { 0.0 } else { h }
+            let a = i * k
+            let b = j * k
+            let corner = ui.canvas.Pt.new(x + a * 3.0, y + b * 3.0)
+            thorn(mut c, corner, a, b, true)
+            thorn(mut c, corner, a, b, false)
+            gem(mut c, corner.translate(8.2 * a, 8.2 * b), 6.5 * a, 6.5 * b)
+            if i > 0.0 {
+                let crown = ui.canvas.Pt.new(0.5 * w, y + 6.0 * b)
+                gem(mut c, crown, 0.0, 5.2 * b)
+            }
+        }
+        let drip = ui.canvas.Pt.new(x + 11.0 * k * i, 34.0 * k)
+        c.line(drip.translate(0.0, -16.0 * k), drip, stroke(ink, 1.6 * k))
+        bead(mut c, drip, 2.2 * k, 3.2)
+    }
+}
+
+/// Wet two strokes at different rates. The droplets stay in the space
+/// below the baseline, clear of the line of text that follows.
+pub fn drips(mut c: ui.canvas.Ctx, base: f32, t: std.time.TimeOfDay, seed: u64) {
+    let span = c.bounds.h - base
+    let time = (t.second.to_u64() % 3).to_f32() + t.nano.to_f32() / 1e9
+    for i: u64 in 0..2 {
+        let u = (time / 3.0 + seed.to_f32() * 0.317 + 0.46 * i.to_f32()).fract()
+        let x = if i == 0 { 0.23 } else { 0.72 }
+        let a = ui.canvas.Pt.new(x * c.bounds.w, base - 1.0)
+        let r = std.num.min(span * 0.135, 2.1) * (if i == 0 { 1.0 } else { 0.74 })
+        let size = r * (0.32 + 0.68 * std.f32.smoothstep(0.0, 0.65, u))
+        let trail = span * (0.16 + 0.27 * u) * (1.0 - std.f32.smoothstep(0.66, 0.94, u))
+        let end = a.translate(0.0, trail)
+        let fall = std.num.max(0.0, (u - 0.66) / 0.34)
+        let p = a.translate(0.0, span * (0.16 + 0.27 * u + 0.46 * fall * fall))
+        c.line(a, end, stroke(red(), r * 0.82))
+        c.tri_solid(a.translate(-r, 0.0), a.translate(r, 0.0), end, red(), 0)
+        c.set_alpha(1.0 - std.f32.smoothstep(0.87, 0.99, u))
+        dot(mut c, p, size, red())
+        dot(mut c, p.translate(-size * 0.33, -size * 0.4), size * 0.32, ui.Color.from_rgb(0xffb7a5, 1.0))
+        c.set_alpha(1.0)
+    }
+}

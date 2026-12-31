@@ -1,0 +1,293 @@
+namespace bloodclock
+
+test "neither dial drops canvas primitives at 08:08 or during the splash" {
+    for stamp in ["2026-03-01T08:08:59.600Z", "2026-03-01T08:08:00.912Z"] {
+        let t = std.time.utc(std.time.parse_rfc3339(stamp)?).time
+        for branch_hands in [true, false] {
+            let a = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 400.0, 400.0), 0)
+            analog(mut a, t, branch_hands)
+            assert a.dropped() == 0
+            assert a.len() > 100
+        }
+        let d = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 440.0, 290.0), 0)
+        digital(mut d, t, true)
+        assert d.dropped() == 0
+        assert d.tri_len() >= 112
+    }
+}
+
+priv fn fixture() -> State needs { std.sys.Fs } fails { std.Malformed } {
+    // Retain all image nodes in the simulated shell without opening a GPU.
+    State {
+        cities: world(), now: std.time.parse_rfc3339("2026-03-01T08:08:59.600Z")?,
+        flames: [ui.ImageId { raw: 3 }, ui.ImageId { raw: 4 }],
+        skull: .Some(ui.ImageId { raw: 1 }), signal: .Some(ui.ImageId { raw: 2 }),
+    }
+}
+
+test "FakeShell replays a resize, city change and face switch" {
+    provide { std.sys.SystemFs } {
+        let s = fixture()?
+        let w = ui.Scene.new<Msg>(540.0, 680.0)
+        let shell = ui.FakeShell {}
+        let tape = ui.Tape { steps: [
+            ui.Input.Tick { now_ns: 0 },
+            ui.Input.Key { key: .Right },
+            ui.Input.Key { key: .Char { ch: 'a' } },
+            ui.Input.Resize { width: 340.0, height: 420.0 },
+            ui.Input.Tick { now_ns: 36_000_000 },
+        ] }
+        let _ = tape.run_with(mut w, mut s, mut shell, ui.OutlineText {}, draw, on)
+        assert s.analog
+        assert s.selected == 1
+        assert shell.presented >= 2
+        let .Some(dial) = w.rect_of(ui.key("frame").child("clock").child("face").child("dial")) else {
+            assert false
+            return
+        }
+        assert dial.w > 220.0 && dial.x >= 0.0 && dial.y + dial.h <= 420.0
+    }
+}
+
+test "both faces and the horror menu pass the frame audit" {
+    provide { std.sys.SystemFs } {
+        let s = fixture()?
+        let w = ui.Scene.new<Msg>(540.0, 680.0)
+        let shell = ui.FakeShell {}
+        for menu in [false, true] {
+            s.menu = menu
+            for analog in [false, true] {
+                for variant in [false, true] {
+                    s.ruby = variant
+                    s.flames_on = !variant
+                    ui.dispatch_with(mut w, mut s, .Analog(analog), draw, on)
+                    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+                    let fb = ui.engine.FrameBuffers.empty()
+                    fb.ensure_for(w.slab.v.decl, w.slab.shown)
+                    ui.engine.encode_gpu(w.slab.v.decl, w.slab.shown, .Dark, mut fb)
+                    let warnings: Vec<ui.AuditWarning> = []
+                    let viewport = ui.Rect.new(0.0, 0.0, 540.0, 680.0)
+                    ui.audit_frame_panes(fb, [], [], [], [], [], [], [], [], [], [], ui.AuditConfig { viewport }, mut warnings)
+                    assert warnings.is_empty()
+                }
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn warm_frames(mut w: ui.Scene<Msg>, mut s: State, mut shell: ui.FakeShell) {
+    for i: u64 in 1..13 {
+        s.now = std.time.Timestamp { ns: s.now.ns + 40_000_000 }
+        w.input_with(mut s, ui.Input.Tick { now_ns: i * 40_000_000 }, draw, on)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+    }
+}
+
+test "timer rebuilds both faces through a minute rollover without warm allocations" {
+    provide { std.sys.SystemFs } {
+        for analog in [false, true] {
+            let s = fixture()?
+            s.analog = analog
+            let w = ui.Scene.new<Msg>(540.0, 680.0)
+            let shell = ui.FakeShell {}
+            ui.dispatch_with(mut w, mut s, .Tick, draw, on)
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            w.invalidate()
+            let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+            warm_frames(mut w, mut s, mut shell)
+            assert shell.presented == 14
+            assert w.wants_frame()
+        }
+    }
+}
+
+test "long city names and the horror menu fit on compact, standard and wide displays" {
+    provide { std.sys.SystemFs } {
+        let s = fixture()?
+        s.selected = 14
+        for (width, height) in [(300.0f32, 340.0f32), (380.0, 545.0), (300.0, 540.0), (430.0, 530.0), (460.0, 530.0), (540.0, 680.0), (980.0, 600.0)] {
+            let w = ui.Scene.new<Msg>(width, height)
+            let shell = ui.FakeShell {}
+            for analog in [false, true] {
+                for menu in [false, true] {
+                    s.menu = menu
+                    for lang in [Lang.It, Lang.En] {
+                        s.lang = lang
+                        ui.dispatch_with(mut w, mut s, .Analog(analog), draw, on)
+                        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+                        let warnings = ui.lint_layout(w, ui.LayoutLintConfig {})
+                        assert warnings.is_empty()
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn click(mut w: ui.Scene<Msg>, mut s: State, mut shell: ui.FakeShell, id: ui.Id) -> bool {
+    let .Some(box) = w.rect_of(id) else { return false }
+    let x = box.x + box.w * 0.5
+    let y = box.y + box.h * 0.5
+    w.input_with(mut s, .Down { x, y }, draw, on)
+    w.input_with(mut s, .Up { x, y }, draw, on)
+    let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+    true
+}
+
+test "horror menu controls and pointer targets switch language, effects, hands and city" {
+    provide { std.sys.SystemFs } {
+        let s = fixture()?
+        let w = ui.Scene.new<Msg>(540.0, 680.0)
+        let shell = ui.FakeShell {}
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let root = ui.key("frame").child("clock")
+        assert click(mut w, mut s, mut shell, root.child("header").child("menu"))
+        assert s.menu
+        let items = ui.key("frame").child("menu_layer").child("dialog_wrap").child("menu_panel").child("menu_body").child("menu_scroll").child("menu_items")
+        assert click(mut w, mut s, mut shell, items.child("ruby_opt"))
+        assert s.ruby
+        assert click(mut w, mut s, mut shell, items.child("flicker_opt"))
+        assert !s.flicker
+        assert click(mut w, mut s, mut shell, items.child("flames_opt"))
+        assert !s.flames_on
+        assert click(mut w, mut s, mut shell, items.child("drips_opt"))
+        assert !s.text_drips
+        assert click(mut w, mut s, mut shell, items.child("hands_row").child("group").child("hands_branch"))
+        assert s.branch_hands
+        assert click(mut w, mut s, mut shell, items.child("hands_row").child("group").child("hands_sword"))
+        assert !s.branch_hands
+        assert click(mut w, mut s, mut shell, items.child("hands_row").child("group").child("hands_sword"))
+        assert !s.branch_hands
+        assert click(mut w, mut s, mut shell, items.child("lang_row").child("group").child("lang_it"))
+        assert s.lang == .It
+        assert click(mut w, mut s, mut shell, items.child("sound_opt"))
+        assert s.muted
+        assert click(mut w, mut s, mut shell, items.child("lang_row").child("group").child("lang_en"))
+        assert s.lang == .En
+        // Click the exposed scrim corner outside the centered dialog panel.
+        w.input_with(mut s, .Down { x: 10.0, y: 10.0 }, draw, on)
+        w.input_with(mut s, .Up { x: 10.0, y: 10.0 }, draw, on)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert !s.menu
+        w.input_with(mut s, .Key { key: .Char { ch: 'o' } }, draw, on)
+        let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert s.menu
+        assert click(mut w, mut s, mut shell, ui.key("frame").child("menu_layer").child("dialog_wrap").child("menu_panel").child("menu_body").child("menu_head").child("close"))
+        assert !s.menu
+        w.input_with(mut s, .Key { key: .Char { ch: 'o' } }, draw, on)
+        assert s.menu
+        w.input_with(mut s, .Key { key: .Escape }, draw, on)
+        assert !s.menu
+        w.input_with(mut s, .Key { key: .Char { ch: 'l' } }, draw, on)
+        assert s.lang == .It
+        w.input_with(mut s, .Key { key: .Char { ch: 'l' } }, draw, on)
+        assert s.lang == .En
+        w.input_with(mut s, .Key { key: .Char { ch: 'f' } }, draw, on)
+        assert s.flicker
+        w.input_with(mut s, .Key { key: .Char { ch: 'b' } }, draw, on)
+        assert s.flames_on
+        w.input_with(mut s, .Key { key: .Char { ch: 'g' } }, draw, on)
+        assert s.text_drips
+        w.input_with(mut s, .Key { key: .Char { ch: 'h' } }, draw, on)
+        assert s.branch_hands
+        w.input_with(mut s, .Key { key: .Char { ch: 'h' } }, draw, on)
+        assert !s.branch_hands
+        w.input_with(mut s, .Key { key: .Char { ch: 'm' } }, draw, on)
+        assert !s.muted
+        let faces = root.child("header").child("faces")
+        assert click(mut w, mut s, mut shell, faces.child("roman"))
+        assert s.analog
+        let picks = root.child("world").child("shortcuts").child("pick")
+        assert click(mut w, mut s, mut shell, picks.index(9))
+        assert city_name(s.cities[s.selected], .It) == "Tokyo"
+        assert click(mut w, mut s, mut shell, root.child("location").child("city").child("next"))
+        assert city_name(s.cities[s.selected], .It) == "Sydney"
+        w.input_with(mut s, .Key { key: .Home }, draw, on)
+        assert city_name(s.cities[s.selected], .It) == "Roma"
+        assert click(mut w, mut s, mut shell, faces.child("digital"))
+        assert !s.analog && s.ruby
+    }
+}
+
+test "both engravings decode under the image size limit" {
+    provide { std.sys.SystemFs } {
+        let skull = artwork("skull.png")?
+        let signal = artwork("signal.png")?
+        assert skull.w == skull.h && skull.w >= 600
+        assert signal.w * 2 == signal.h * 3 && signal.h >= 600
+    }
+}
+
+test "the three drawing layers fit at peak interference and throughout the drop" {
+    let time = std.time.utc(std.time.parse_rfc3339("2026-03-01T08:08:01.500Z")?).time
+    let box = ui.Rect.new(0.0, 0.0, 400.0, 400.0)
+    for branch_hands in [true, false] {
+        for cinders in [true, false] {
+            let face = ui.canvas.Ctx.new(box, 0)
+            embers(mut face, time, cinders)
+            analog(mut face, time, branch_hands)
+            assert face.dropped() == 0
+        }
+    }
+    let noise = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 440.0, 290.0), 0)
+    interference(mut noise, time, true)
+    assert noise.dropped() == 0
+    assert noise.len() > 100
+    for route in [hand_track(time), number_track(time)] {
+        for frame: u64 in 0..50 {
+            let wet = ui.canvas.Ctx.new(box, 0)
+            liquid(mut wet, route, 1.0, frame.to_f32() / 50.0)
+            assert wet.dropped() == 0
+            assert wet.len() > 0
+        }
+    }
+}
+
+test "the fire loop changes organically while keeping the skull and borders clear" {
+    assert FIRE_FRAMES == 100
+    let wind = flame_grid()
+    let a = flame(wind.view_of(), 0)
+    let b = flame(wind.view_of(), 25)
+    assert a.len() == FIRE_SIZE * FIRE_SIZE * 4
+    let moving = 0u64
+    let hot = 0u64
+    for i in 0..(FIRE_SIZE * FIRE_SIZE) {
+        let alpha = a.byte(i * 4 + 3)
+        if alpha > 160 { hot = hot + 1 }
+        if alpha != b.byte(i * 4 + 3) { moving = moving + 1 }
+        let x = i % FIRE_SIZE
+        let y = i / FIRE_SIZE
+        if x == 0 || y == 0 || x + 1 == FIRE_SIZE || y + 1 == FIRE_SIZE { assert alpha == 0 }
+    }
+    assert a.byte((FIRE_SIZE / 2 * FIRE_SIZE + FIRE_SIZE / 2) * 4 + 3) == 0
+    assert hot > 400 && moving > 3000
+}
+
+test "the thorn frame, menu chrome, sound icon and small drops fit the canvas at both sizes" {
+    for compact in [true, false] {
+        let w = if compact { 300.0f32 } else { 540.0 }
+        let h = if compact { 340.0f32 } else { 680.0 }
+        let border = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, w, h), 0)
+        frame(mut border, compact)
+        assert border.dropped() == 0
+        assert border.tri_len() > 40
+        let panel = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, if compact { 280.0 } else { 368.0 }, if compact { 300.0 } else { 476.0 }), 0)
+        panel_frame(mut panel, compact)
+        assert panel.dropped() == 0
+        assert panel.tri_len() > 20
+        let gear = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 20.0, 20.0), 0)
+        menu_icon(mut gear, compact)
+        assert gear.dropped() == 0 && gear.len() > 0
+        let sound = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 20.0, 20.0), 0)
+        speaker(mut sound, compact)
+        assert sound.dropped() == 0 && sound.len() > 0
+        for i: i64 in 0..150 {
+            let when = std.time.utc(std.time.Timestamp { ns: i * 20_000_000 }).time
+            let text = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 36.0, 25.0), 0)
+            drips(mut text, 14.0, when, 1)
+            assert text.dropped() == 0 && text.len() > 0
+            assert fire_index(when) < FIRE_FRAMES
+        }
+    }
+}

@@ -1,0 +1,456 @@
+namespace bloodclock
+
+pub fn red() -> ui.Color { ui.Color.from_rgb(0xff2333, 1.0) }
+
+pub fn stroke(ink: ui.Color, width: f32) -> ui.canvas.StrokeStyle {
+    ui.canvas.StrokeStyle { ink, width, caps: ui.CAP_ROUND }
+}
+
+pub fn dot(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, radius: f32, ink: ui.Color) {
+    c.line(p, p.translate(0.0, 0.05), stroke(ink, radius * 2.0))
+}
+
+/// Clockwise angle from twelve, including the fractional hour and minute.
+pub fn hands(t: std.time.TimeOfDay) -> (f32, f32) {
+    let minute = t.minute.to_f32() + t.second.to_f32() / 60.0
+    let hour = (t.hour.to_u64() % 12).to_f32() + minute / 60.0
+    (hour * std.f32.TAU / 12.0, minute * std.f32.TAU / 60.0)
+}
+
+// Seven segments in clockwise order from the top, then the centre bar.
+priv const MASKS: [u8; 10] = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f]
+
+priv fn segment(mut c: ui.canvas.Ctx, middle: ui.canvas.Pt, k: f32, vertical: bool, lit: bool) {
+    let x = if vertical { 0.0 } else { k }
+    let y = if vertical { k } else { 0.0 }
+    let a = middle.translate(-32.8 * x, -32.8 * y)
+    let b = middle.translate(32.8 * x, 32.8 * y)
+    let p = a.translate(7.0 * x, 7.0 * y)
+    let q = b.translate(-7.0 * x, -7.0 * y)
+    let tl = p.translate(-7.0 * y, -7.0 * x)
+    let bl = p.translate(7.0 * y, 7.0 * x)
+    let tr = q.translate(-7.0 * y, -7.0 * x)
+    let br = q.translate(7.0 * y, 7.0 * x)
+    let light = if lit { ui.Color.from_rgb(0xff4937, 1.0) } else { ui.Color.from_rgb(0xb81022, 0.055) }
+    let dark = if lit { ui.Color.from_rgb(0xb80012, 1.0) } else { ui.Color.from_rgb(0x6e0410, 0.045) }
+    if lit {
+        c.line(p, q, stroke(red().with_alpha(0.020), 25.0 * k))
+        c.line(p, q, stroke(red().with_alpha(0.044), 18.0 * k))
+    }
+    c.tri(a, tl, bl, light, light, dark, 0)
+    c.tri(tl, tr, bl, light, light, dark, 0)
+    c.tri(bl, br, tr, dark, dark, light, 0)
+    c.tri(b, br, tr, dark, dark, light, 0)
+}
+
+priv fn digit(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, k: f32, n: u64) {
+    let mask = MASKS[n]
+    let d = 35.0 * k
+    segment(mut c, p.translate(0.0, -2.0 * d), k, false, (mask & 1) != 0)
+    segment(mut c, p.translate(d, -d), k, true, (mask & 2) != 0)
+    segment(mut c, p.translate(d, d), k, true, (mask & 4) != 0)
+    segment(mut c, p.translate(0.0, 2.0 * d), k, false, (mask & 8) != 0)
+    segment(mut c, p.translate(-d, d), k, true, (mask & 16) != 0)
+    segment(mut c, p.translate(-d, -d), k, true, (mask & 32) != 0)
+    segment(mut c, p, k, false, (mask & 64) != 0)
+}
+
+/// Local interference on a single digit, with irregular quiet seconds.
+pub fn glitch(t: std.time.TimeOfDay, enabled: bool) -> f32 {
+    let sec = t.second.to_u64()
+    if !enabled || sec % 5 == 0 || sec % 5 == 3 { return 0.0 }
+    let delay = ((sec * 37 + 13) % 70).to_f32() * 0.01
+    let dt = t.nano.to_f32() / 1e9 - delay
+    let dim = 1.0 - std.f32.smoothstep(0.026, 0.109, dt.abs())
+    let echo = 1.0 - std.f32.smoothstep(0.014, 0.049, (dt - 0.167).abs())
+    dim + 0.64 * echo
+}
+
+priv fn faulty(t: std.time.TimeOfDay) -> u64 {
+    (t.second.to_u64() * 7 + t.minute.to_u64()) % 4
+}
+
+pub fn digital(mut c: ui.canvas.Ctx, t: std.time.TimeOfDay, enabled: bool) {
+    let k = c.bounds.w / 440.0
+    let center = ui.canvas.Pt.new(220.0 * k, DIGIT_Y * k)
+    let values = digits(t)
+    let flicker = glitch(t, enabled)
+    for i: u64 in 0..4 {
+        let dim = if i == faulty(t) { flicker } else { 0.0 }
+        c.set_alpha(1.0 - 0.78 * dim)
+        let p = ui.canvas.Pt.new((DIGIT_X[i] + 1.4 * dim) * k, DIGIT_Y * k)
+        digit(mut c, p, k, values[i])
+    }
+    c.set_alpha(1.0)
+    let source = center.translate(0.0, 34.0 * k)
+    dot(mut c, center.translate(0.0, -34.0 * k), 8.0 * k, red())
+    dot(mut c, source, 8.0 * k, red())
+    for i: u64 in 0..60 {
+        let start = ui.canvas.Pt.new((13.5 + 7.0 * i.to_f32()) * k, 278.0 * k)
+        let h = if i % 5 == 0 { 13.0 } else { 6.0 }
+        let ink = if i < t.second.to_u64() { red() } else { ui.Color.from_rgb(0x8e383e, 0.45) }
+        c.line(start, start.translate(0.0, -h * k), stroke(ink, 1.6 * k))
+    }
+}
+
+priv const ROMAN: [str; 12] = [
+    "XII", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI",
+]
+
+/// Each downstroke has a broken spine, a flared head and a needle point.
+/// The variation is tied to the hour index so the letters never jitter.
+priv fn numeral(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, k: f32, index: u64) {
+    let letters = ROMAN[index]
+    let thin = stroke(red(), 1.15 * k)
+    let cut = ui.Color.from_rgb(0xb1071a, 1.0)
+    let edge = ui.Color.from_rgb(0xff5241, 1.0)
+    let length: f32 = 0.0
+    for i in 0..letters.len() {
+        length += if letters.byte(i) == 'I' { 9.2 } else { 17.5 }
+    }
+    let x = -length * 0.5
+    for i in 0..letters.len() {
+        let ch = letters.byte(i)
+        let w = if ch == 'I' { 9.2 } else { 17.5 }
+        let axis = p.translate((x + w * 0.5) * k, 0.0)
+        let skew = (((index * 7 + i * 5) % 9).to_f32() - 4.0) * 0.43
+        let lift = ((index * 5 + i * 3) % 4).to_f32()
+        let top = axis.translate(skew * k, -(11.0 + lift) * k)
+        let base = axis.translate(-skew * k, (14.0 - lift) * k)
+        let left = if ch == 'I' { top } else { top.translate(-7.0 * k, 0.0) }
+        let foot = if ch == 'X' { base.translate(7.0 * k, 0.0) } else { base }
+        let middle = left.mid(foot).translate(-1.6 * k, -2.0 * k)
+        let flare = if ch == 'I' { 2.7 * k } else { 3.8 * k }
+        let a = left.translate(-flare, -3.2 * k)
+        let b = left.translate(flare, -1.6 * k)
+        let barb = middle.translate(2.7 * k, -1.8 * k)
+        let tip = foot.translate(-0.7 * k, (1.0 + lift) * k)
+        c.tri(a, b, middle, edge, red(), red(), 0)
+        c.tri(b, middle, barb, edge, red(), red(), 0)
+        c.tri(middle.translate(-0.7 * k, -2.0 * k), barb, tip, red(), red(), cut, 0)
+        c.quad_bezier(left, middle.translate(-k, 0.0), foot, stroke(red(), 1.55 * k))
+        c.line(a, b, thin)
+        if ch != 'I' {
+            let right = top.translate(7.0 * k, -2.8 * k)
+            let end = if ch == 'X' { base.translate(-7.0 * k, k) } else { base }
+            c.quad_bezier(right, right.mid(end).translate(3.8 * k, -2.0 * k), end, stroke(red(), 1.9 * k))
+            c.line(right.translate(-2.8 * k, 2.5 * k), right.translate(2.5 * k, 0.0), thin)
+        }
+        if ch != 'V' {
+            c.line(foot.translate(-flare, 0.0), foot.translate(flare, -3.0 * k), thin)
+        }
+        x += w
+    }
+}
+
+priv fn hand_pt(hub: ui.canvas.Pt, angle: f32, lx: f32, ly: f32) -> ui.canvas.Pt {
+    hub.translate(lx, ly).rotate(hub, angle)
+}
+
+/// Stylized Gothic ritual dagger (hour) and swept sword (minute) with
+/// bat-wing quillons, ricasso barbs, blood fuller groove, and bone-ivory edges.
+priv fn hand_blade(mut c: ui.canvas.Ctx, hub: ui.canvas.Pt, angle: f32, radius: f32, width: f32, is_hour: bool) {
+    let k = width / (if is_hour { 6.7 } else { 4.3 })
+    let aura = ui.Color.from_rgb(0x110004, 0.94)
+    let iron = ui.Color.from_rgb(0x3a050c, 1.0)
+    let fuller = ui.Color.from_rgb(0x260006, 1.0)
+    let shadow = ui.Color.from_rgb(0x9e0617, 1.0)
+    let lit = ui.Color.from_rgb(0xff3430, 1.0)
+    let ivory = ui.Color.from_rgb(0xffe0cf, 1.0)
+    let tip = hand_pt(hub, angle, 0.0, -radius)
+    let guard_y = -(if is_hour { 0.21 } else { 0.18 }) * radius
+    let guard = hand_pt(hub, angle, 0.0, guard_y)
+    let base_y = -(if is_hour { 0.24 } else { 0.21 }) * radius
+    let span = (if is_hour { 18.0 } else { 14.0 }) * k
+    // Heavy obsidian aura keeps the Gothic weapon silhouette sharp over fire.
+    c.line(hub, tip, stroke(aura, width * (if is_hour { 1.48 } else { 1.25 })))
+    c.line(hand_pt(hub, angle, -span, guard_y - 3.5 * k), hand_pt(hub, angle, span, guard_y - 3.5 * k), stroke(aura, 4.4 * k))
+    // Dark iron grip wrapped in crimson ribs.
+    c.line(hub, guard, stroke(iron, width * 0.72))
+    for step in [0.07f32, 0.14f32] {
+        let gy = -step * radius
+        c.line(hand_pt(hub, angle, -width * 0.36, gy), hand_pt(hub, angle, width * 0.36, gy), stroke(lit, 1.0 * k))
+    }
+    // Swept bat-wing / thorn-arched Gothic quillons (1 tri + 1 curve per side).
+    for sign in [-1.0f32, 1.0f32] {
+        let wing = hand_pt(hub, angle, sign * span, guard_y - 5.2 * k)
+        let arch = hand_pt(hub, angle, sign * span * 0.56, guard_y + 2.8 * k)
+        let col = if sign < 0.0 { lit } else { shadow }
+        c.tri(guard, arch, wing, iron, col, ivory, 0)
+        c.quad_bezier(guard, hand_pt(hub, angle, sign * span * 0.52, guard_y + 1.2 * k), wing, stroke(if sign < 0.0 { ivory } else { red() }, 1.2 * k))
+    }
+    let base_c = hand_pt(hub, angle, 0.0, base_y)
+    if is_hour {
+        // Broader ritual dagger blade with twin notched ricasso spurs.
+        let r_l = hand_pt(hub, angle, -width * 1.18, base_y - 0.08 * radius)
+        let r_r = hand_pt(hub, angle, width * 1.18, base_y - 0.08 * radius)
+        let s_l = hand_pt(hub, angle, -width * 1.56, base_y - 0.14 * radius)
+        let s_r = hand_pt(hub, angle, width * 1.56, base_y - 0.14 * radius)
+        let mid_l = hand_pt(hub, angle, -width * 0.80, -0.58 * radius)
+        let mid_r = hand_pt(hub, angle, width * 0.80, -0.58 * radius)
+        c.tri(base_c, r_l, s_l, shadow, lit, ivory, 0)
+        c.tri(base_c, r_r, s_r, iron, shadow, lit, 0)
+        c.tri(base_c, mid_l, tip, lit, lit, ivory, 0)
+        c.tri(base_c, mid_r, tip, iron, shadow, ivory, 0)
+        c.line(hand_pt(hub, angle, 0.0, base_y - 2.0 * k), hand_pt(hub, angle, 0.0, -0.76 * radius), stroke(fuller, width * 0.30))
+        c.line(mid_l, tip, stroke(ivory, 1.0 * k))
+        c.line(mid_r, tip, stroke(red(), 0.9 * k))
+    } else {
+        // Longer sinister Gothic sword with flared lower blade and tapered spear tip.
+        let y_mid = -0.52 * radius
+        let flare_l = hand_pt(hub, angle, -width * 1.38, -0.35 * radius)
+        let flare_r = hand_pt(hub, angle, width * 1.38, -0.35 * radius)
+        let waist_l = hand_pt(hub, angle, -width * 0.78, y_mid)
+        let waist_r = hand_pt(hub, angle, width * 0.78, y_mid)
+        let c_mid = hand_pt(hub, angle, 0.0, y_mid)
+        c.tri(base_c, flare_l, c_mid, shadow, ivory, lit, 0)
+        c.tri(base_c, flare_r, c_mid, iron, lit, shadow, 0)
+        c.tri(c_mid, waist_l, tip, lit, ivory, ivory, 0)
+        c.tri(c_mid, waist_r, tip, shadow, red(), ivory, 0)
+        c.line(hand_pt(hub, angle, 0.0, base_y - 2.0 * k), hand_pt(hub, angle, 0.0, -0.74 * radius), stroke(fuller, width * 0.26))
+        c.line(flare_l, waist_l, stroke(ivory, 0.9 * k))
+        c.line(waist_l, tip, stroke(ivory, 0.85 * k))
+    }
+    // Central glowing crimson guard gem.
+    dot(mut c, guard, 3.0 * k, iron)
+    dot(mut c, guard, 2.0 * k, lit)
+    dot(mut c, hand_pt(hub, angle, -0.7 * k, guard_y - 0.7 * k), 0.75 * k, ivory)
+}
+
+priv fn twig_thorn(mut c: ui.canvas.Ctx, hub: ui.canvas.Pt, angle: f32, x0: f32, y0: f32,
+    dx: f32, dy: f32, base_w: f32, dark: ui.Color, mid: ui.Color, edge: ui.Color) {
+    let root = hand_pt(hub, angle, x0, y0)
+    let tip = hand_pt(hub, angle, x0 + dx, y0 + dy)
+    let side = if dx < 0.0 { -1.0f32 } else { 1.0 }
+    let shoulder = hand_pt(hub, angle, x0 + dx * 0.22, y0 + dy * 0.08 - base_w)
+    let heel = hand_pt(hub, angle, x0 - side * base_w * 0.2, y0 + base_w * 0.8)
+    let bend = hand_pt(hub, angle, x0 + dx * 0.55, y0 + dy * 0.35)
+    c.tri(heel, shoulder, tip, dark, mid, edge, 0)
+    c.quad_bezier(root, bend, tip, stroke(edge, base_w * 0.26))
+}
+
+/// Gnarled blackthorn branch pointing exactly to (0, -radius). Forward-angled
+/// thorns and a tapering silhouette preserve instant readability over the skull.
+priv fn hand_branch(mut c: ui.canvas.Ctx, hub: ui.canvas.Pt, angle: f32, radius: f32, width: f32, is_hour: bool) {
+    let shadow = ui.Color.from_rgb(0x160004, 0.94)
+    let dark = ui.Color.from_rgb(if is_hour { 0x4b030a } else { 0x6b020c }, 1.0)
+    let bark = ui.Color.from_rgb(if is_hour { 0xbe081a } else { 0xe80d22 }, 1.0)
+    let ridge = ui.Color.from_rgb(if is_hour { 0xff8c6d } else { 0xffb49a }, 1.0)
+    let k = width / (if is_hour { 6.7 } else { 4.3 })
+    let s1 = if is_hour { -3.0 * k } else { 2.5 * k }
+    let s2 = if is_hour { 2.6 * k } else { -2.8 * k }
+    let s3 = if is_hour { -1.5 * k } else { 1.6 * k }
+    let p0 = hand_pt(hub, angle, 0.0, 0.0)
+    let p1 = hand_pt(hub, angle, s1 * 0.6, -0.30 * radius)
+    let p2 = hand_pt(hub, angle, s2 * 0.55, -0.60 * radius)
+    let p3 = hand_pt(hub, angle, s3 * 0.45, -0.82 * radius)
+    let tip = hand_pt(hub, angle, 0.0, -radius)
+    // Heavy dark outline keeps the wood distinct across bone and bright flames.
+    c.quad_bezier(p0, hand_pt(hub, angle, s1, -0.18 * radius), p1, stroke(shadow, width * 1.68))
+    c.quad_bezier(p1, hand_pt(hub, angle, s2, -0.45 * radius), p2, stroke(shadow, width * 1.32))
+    c.quad_bezier(p2, hand_pt(hub, angle, s3, -0.73 * radius), tip, stroke(shadow, width * 0.80))
+    let w0 = width * (if is_hour { 1.12 } else { 0.98 })
+    let w1 = width * 0.78
+    let w2 = width * 0.48
+    let w3 = width * 0.22
+    let l0 = hand_pt(hub, angle, -w0 * 0.55, 0.0)
+    let r0 = hand_pt(hub, angle, w0 * 0.55, 0.0)
+    let l1 = hand_pt(hub, angle, s1 * 0.6 - w1 * 0.55, -0.30 * radius)
+    let r1 = hand_pt(hub, angle, s1 * 0.6 + w1 * 0.55, -0.30 * radius)
+    let l2 = hand_pt(hub, angle, s2 * 0.55 - w2 * 0.52, -0.60 * radius)
+    let r2 = hand_pt(hub, angle, s2 * 0.55 + w2 * 0.52, -0.60 * radius)
+    let l3 = hand_pt(hub, angle, s3 * 0.45 - w3 * 0.50, -0.82 * radius)
+    let r3 = hand_pt(hub, angle, s3 * 0.45 + w3 * 0.50, -0.82 * radius)
+    c.tri(l0, r0, l1, ridge, dark, bark, 0)
+    c.tri(r0, r1, l1, dark, dark, bark, 0)
+    c.tri(l1, r1, l2, ridge, dark, bark, 0)
+    c.tri(r1, r2, l2, dark, dark, bark, 0)
+    c.tri(l2, r2, l3, ridge, dark, bark, 0)
+    c.tri(r2, r3, l3, dark, dark, bark, 0)
+    c.tri(l3, r3, tip, ridge, bark, ridge, 0)
+    // Continuous lit ridge guides the eye directly to the needle point.
+    c.quad_bezier(
+        hand_pt(hub, angle, -w0 * 0.25, -0.05 * radius),
+        hand_pt(hub, angle, s1 * 0.6 - w1 * 0.22, -0.30 * radius),
+        hand_pt(hub, angle, s2 * 0.55 - w2 * 0.20, -0.60 * radius),
+        stroke(ridge, width * 0.21),
+    )
+    c.quad_bezier(
+        hand_pt(hub, angle, s2 * 0.55 - w2 * 0.20, -0.60 * radius),
+        hand_pt(hub, angle, s3 * 0.5, -0.78 * radius),
+        tip,
+        stroke(ridge, width * 0.18),
+    )
+    if is_hour {
+        twig_thorn(mut c, hub, angle, s1 * 0.55, -0.28 * radius, -15.5 * k, -13.0 * k, 2.8 * k, dark, bark, ridge)
+        twig_thorn(mut c, hub, angle, s2 * 0.50, -0.52 * radius, 13.5 * k, -13.5 * k, 2.3 * k, dark, bark, ridge)
+        twig_thorn(mut c, hub, angle, s3 * 0.48, -0.73 * radius, -9.8 * k, -11.0 * k, 1.8 * k, dark, bark, ridge)
+    } else {
+        twig_thorn(mut c, hub, angle, s1 * 0.50, -0.24 * radius, -12.5 * k, -13.0 * k, 2.2 * k, dark, bark, ridge)
+        twig_thorn(mut c, hub, angle, s1 * 0.25, -0.44 * radius, 11.8 * k, -15.0 * k, 2.0 * k, dark, bark, ridge)
+        twig_thorn(mut c, hub, angle, s2 * 0.52, -0.63 * radius, -10.4 * k, -13.5 * k, 1.6 * k, dark, bark, ridge)
+        twig_thorn(mut c, hub, angle, s3 * 0.45, -0.80 * radius, 8.2 * k, -11.0 * k, 1.3 * k, dark, bark, ridge)
+    }
+    dot(mut c, p3, width * 0.24, dark)
+}
+
+pub fn analog(mut c: ui.canvas.Ctx, t: std.time.TimeOfDay, branch_hands: bool) {
+    let k = c.bounds.w / 400.0
+    let hub = ui.canvas.Pt.new(200.0 * k, 200.0 * k)
+    let rim = ui.Color.from_rgb(0x8c3533, 1.0)
+    c.arc(hub, 196.0 * k, 0.0, std.f32.TAU, stroke(rim, 1.15 * k))
+    c.arc(hub, 190.0 * k, 0.0, std.f32.TAU, stroke(rim, k))
+    c.arc(hub, 120.0 * k, 0.0, std.f32.TAU, stroke(rim.with_alpha(0.48), k))
+    for i: u64 in 0..60 {
+        let angle = std.f32.TAU * i.to_f32() / 60.0
+        let major = i % 5 == 0
+        let inner = if major { 169.0 } else { 177.0 }
+        let a = hub.translate(0.0, -k * inner).rotate(hub, angle)
+        let b = hub.translate(0.0, -k * 182.0).rotate(hub, angle)
+        if major {
+            let l = hub.translate(-3.3 * k, -181.0 * k).rotate(hub, angle)
+            let r = hub.translate(3.3 * k, -181.0 * k).rotate(hub, angle)
+            let peak = hub.translate(0.0, -187.0 * k).rotate(hub, angle)
+            c.tri(l, r, a, red(), rim, red(), 0)
+            c.tri(l, r, peak, red(), rim, red(), 0)
+            let at = hub.translate(0.0, -146.0 * k).rotate(hub, angle)
+            numeral(mut c, at, k, i / 5)
+        } else {
+            c.line(a, b, stroke(rim, k * 1.45))
+        }
+    }
+    let elapsed = t.second.to_f32() * std.f32.TAU / 60.0
+    let start = -std.f32.HALF_PI
+    c.arc(hub, 190.0 * k, start, start + elapsed, stroke(red(), 2.1 * k))
+    let lead = hub.translate(0.0, -190.0 * k).rotate(hub, elapsed)
+    dot(mut c, lead, 7.5 * k, red().with_alpha(0.2))
+    dot(mut c, lead, 3.4 * k, red())
+    let (hour, minute) = hands(t)
+    if branch_hands {
+        hand_branch(mut c, hub, hour, HOUR_LENGTH * k, 6.7 * k, true)
+        hand_branch(mut c, hub, minute, MINUTE_LENGTH * k, 4.3 * k, false)
+        // Knotted thorn-clasp hub matching the briar hands.
+        for i: u64 in 0..4 {
+            let a = (i.to_f32() + 0.5) * std.f32.HALF_PI
+            let tip = hub.translate(0.0, -12.5 * k).rotate(hub, a)
+            let l = hub.translate(-4.6 * k, -3.0 * k).rotate(hub, a)
+            let r = hub.translate(4.6 * k, -3.0 * k).rotate(hub, a)
+            c.tri(l, r, tip, ui.Color.from_rgb(0x4a0309, 1.0), ui.Color.from_rgb(0x9e0a1a, 1.0), ui.Color.from_rgb(0xff5241, 1.0), 0)
+        }
+        dot(mut c, hub, 8.6 * k, ui.Color.from_rgb(0x220205, 1.0))
+        c.arc(hub, 7.8 * k, 0.0, std.f32.TAU, stroke(ui.Color.from_rgb(0xb41522, 1.0), 1.1 * k))
+        dot(mut c, hub, 4.8 * k, ui.Color.from_rgb(0xd40c1f, 1.0))
+        dot(mut c, hub.translate(-1.3 * k, -1.5 * k), 2.1 * k, ui.Color.from_rgb(0xff6b56, 1.0))
+        dot(mut c, hub.translate(-1.9 * k, -2.0 * k), 0.9 * k, ui.Color.from_rgb(0xffe6da, 1.0))
+    } else {
+        hand_blade(mut c, hub, hour, HOUR_LENGTH * k, 6.7 * k, true)
+        hand_blade(mut c, hub, minute, MINUTE_LENGTH * k, 4.3 * k, false)
+        // Gothic cruciform center hub matching the ritual swords.
+        for i: u64 in 0..4 {
+            let a = (i.to_f32() + 0.5) * std.f32.HALF_PI
+            let tip = hub.translate(0.0, -13.5 * k).rotate(hub, a)
+            let l = hub.translate(-4.0 * k, -3.5 * k).rotate(hub, a)
+            let r = hub.translate(4.0 * k, -3.5 * k).rotate(hub, a)
+            c.tri(l, r, tip, ui.Color.from_rgb(0x300308, 1.0), ui.Color.from_rgb(0xb00c1e, 1.0), ui.Color.from_rgb(0xffe0cf, 1.0), 0)
+        }
+        dot(mut c, hub, 9.2 * k, ui.Color.from_rgb(0x1f0206, 1.0))
+        c.arc(hub, 8.0 * k, 0.0, std.f32.TAU, stroke(ui.Color.from_rgb(0xd9b2a0, 1.0), 1.15 * k))
+        dot(mut c, hub, 5.4 * k, ui.Color.from_rgb(0xb80216, 1.0))
+        dot(mut c, hub.translate(-1.4 * k, -1.6 * k), 2.5 * k, red())
+        dot(mut c, hub.translate(-2.1 * k, -2.1 * k), 1.0 * k, ui.Color.from_rgb(0xffe6da, 1.0))
+    }
+}
+
+/// Wet runnels hang from each lit foot, with different lengths and thicknesses.
+priv fn runnel(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, k: f32, length: f32, r: f32) {
+    let end = p.translate(0.0, k * length)
+    let ink = ui.Color.from_rgb(0xca0417, 1.0)
+    let neck = p.translate(0.0, k * length * 0.34)
+    c.tri_solid(p.translate(-2.3 * r * k, 0.0), p.translate(2.4 * r * k, 0.0), neck, ink, 0)
+    c.line(p, neck, stroke(ink, 1.65 * k * r))
+    c.line(neck, end, stroke(ink, k * r))
+    dot(mut c, end, k * r, ink)
+    dot(mut c, end.translate(-0.25 * r * k, -0.5 * r * k), k * r * 0.35, red())
+}
+
+pub fn interference(mut c: ui.canvas.Ctx, t: std.time.TimeOfDay, enabled: bool) {
+    let k = c.bounds.w / 440.0
+    let values = digits(t)
+    let fault = glitch(t, enabled)
+    let j = faulty(t)
+    if fault > 0.0 {
+        // A narrow strip loses horizontal sync. Keep the rest of the glyph intact.
+        let cut = (37.0 + ((t.nano.to_u64() / 48_000_000 + j) % 8).to_f32() * 14.0) * k
+        let band = ui.Rect.new((DIGIT_X[j] - 53.0) * k, cut, 106.0 * k, 12.0 * k)
+        c.set_clip(band)
+        c.set_alpha(0.85 * fault)
+        let offset = if j % 2 == 0 { 11.0 } else { -11.0 }
+        let ghost = ui.canvas.Pt.new((DIGIT_X[j] + offset * fault) * k, DIGIT_Y * k)
+        digit(mut c, ghost, k, values[j])
+        c.clear_clip()
+        c.set_alpha(1.0)
+    }
+    for i: u64 in 0..4 {
+        let dim = if i == j { fault } else { 0.0 }
+        c.set_alpha(1.0 - 0.78 * dim)
+        let foot = ui.canvas.Pt.new((DIGIT_X[i] + 1.4 * dim) * k, (DIGIT_Y + 75.0) * k)
+        if (MASKS[values[i]] & 8) != 0 {
+            for n: u64 in 0..5 {
+                let x = -26.0 + 12.0 * n.to_f32() + ((i + n * 3) % 5).to_f32()
+                let h = 3.0 + ((i * 13 + n * 7) % 17).to_f32()
+                let radius = 0.7 + 0.52 * ((n + i) % 4).to_f32()
+                runnel(mut c, foot.translate(x * k, 0.0), k, h, radius)
+            }
+        } else {
+            runnel(mut c, foot.translate(35.0 * k, -9.0 * k), k, 18.0, 1.9)
+        }
+    }
+    c.set_alpha(1.0)
+    let shadow = ui.Color.from_rgb(0x180003, 0.51)
+    for i: u64 in 0..50 {
+        let start = ui.canvas.Pt.new(6.0 * k, (10.0 + i.to_f32() * 3.1) * k)
+        c.line(start, start.translate(428.0 * k, 0.0), stroke(shadow, 0.76 * k))
+    }
+    // Broken horizontal traces around the segments of the failing digit.
+    if fault > 0.0 {
+        let tick = t.nano.to_u64() / 63_000_000
+        for i: u64 in 0..15 {
+            let dx = ((i * 13 + tick) % 70).to_f32() - 35.0
+            let y = 16.0 + ((i * 37 + tick * 23) % 139).to_f32()
+            let p = ui.canvas.Pt.new((DIGIT_X[j] + dx) * k, y * k)
+            let n = 5.0 + ((i * 17 + tick) % 27).to_f32()
+            let dir = if dx > 0.0 { -1.0 } else { 1.0 }
+            c.line(p, p.translate(n * dir * k, 0.0), stroke(red().with_alpha(0.75 * fault), k))
+        }
+    }
+}
+
+/// Catch light deep in the two engraved sockets when the drop hits the ring.
+/// Rising embers drift lazily on the same 5-second fireplace draft as the flames.
+pub fn embers(mut c: ui.canvas.Ctx, t: std.time.TimeOfDay, show_cinders: bool) {
+    let k = c.bounds.w / 400.0
+    let phase = t.nano.to_f32() / 1e9
+    let pulse = 1.0 - std.f32.smoothstep(0.01, 0.15, (phase - impact_phase() - 0.02).abs())
+    for x in [176.4f32, 224.0f32] {
+        let p = ui.canvas.Pt.new(x * k, 183.5 * k)
+        dot(mut c, p, k * (5.0 + 4.0 * pulse), red().with_alpha(0.025 + 0.048 * pulse))
+        dot(mut c, p, k * (2.4 + 1.8 * pulse), red().with_alpha(0.18 + 0.14 * pulse))
+        dot(mut c, p, k * (1.3 + pulse), red())
+    }
+    if !show_cinders { return }
+    let cycle = ((t.second.to_u64() * 1_000_000_000 + t.nano.to_u64()) % 5_000_000_000).to_f32() / 5_000_000_000.0
+    for i: u64 in 0..28 {
+        let u = (cycle + i.to_f32() * 0.38197).fract()
+        let side = if i % 2 == 0 { -1.0f32 } else { 1.0 }
+        let start = 44.0 + ((i * 13) % 42).to_f32()
+        let sway = (u * std.f32.TAU + i.to_f32() * 1.3).sin() * (5.0 + 4.0 * u)
+        let x = side * start * (1.0 - u * u * 0.62) + sway
+        let y = 34.0 - 134.0 * u - ((i * 7) % 16).to_f32()
+        let p = ui.canvas.Pt.new((200.0 + x) * k, (200.0 + y) * k)
+        let tail = p.translate(-sway * 0.14 * k, 3.6 * k * (0.4 + u))
+        let heat = 4.0 * u * (1.0 - u)
+        let ember = ui.Color.from_rgb(if i % 3 == 0 { 0xffcf6e } else { 0xff4214 }, heat)
+        c.line(tail, p, stroke(ember.with_alpha(heat * 0.65), (0.45 + 0.55 * heat) * k))
+        dot(mut c, p, (0.55 + 0.72 * heat) * k, ember)
+    }
+}

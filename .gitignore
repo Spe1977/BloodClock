@@ -1,0 +1,18 @@
+# Blood stores and build artifacts
+.blood/
+target/
+*.profraw
+*.profdata
+
+# Local multi-agent handoff and harness metadata
+AGENT_HANDOFF.md
+.cli-collaboration.json
+.agents/
+.aws/
+.codex/
+
+# OS and editor artifacts
+.DS_Store
+*.swp
+*.swo
+*~

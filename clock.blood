@@ -1,0 +1,115 @@
+namespace bloodclock
+
+@derive(Copy, Eq)
+pub enum Lang {
+    It,
+    En,
+}
+
+pub struct Reading {
+    pub digits: str,
+    pub date: str,
+    pub offset: str,
+    pub time: std.time.TimeOfDay,
+}
+
+priv const MONTHS_IT: [str; 12] = [
+    "GEN", "FEB", "MAR", "APR", "MAG", "GIU",
+    "LUG", "AGO", "SET", "OTT", "NOV", "DIC",
+]
+
+priv const MONTHS_EN: [str; 12] = [
+    "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+    "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+]
+
+pub fn reading(zone: time.TimeZone, now: std.time.Timestamp, lang: Lang) -> Reading {
+    let east = zone.offset_at_timestamp(now).offset_secs.to_i64()
+    let dt = std.time.at_offset(now, east)
+    let d = dt.date
+    let day = match (lang, std.time.weekday(d)) {
+        (.It, .Mon) => "LUN"
+        (.It, .Tue) => "MAR"
+        (.It, .Wed) => "MER"
+        (.It, .Thu) => "GIO"
+        (.It, .Fri) => "VEN"
+        (.It, .Sat) => "SAB"
+        (.It, .Sun) => "DOM"
+        (.En, .Mon) => "MON"
+        (.En, .Tue) => "TUE"
+        (.En, .Wed) => "WED"
+        (.En, .Thu) => "THU"
+        (.En, .Fri) => "FRI"
+        (.En, .Sat) => "SAT"
+        (.En, .Sun) => "SUN"
+    }
+    let mi = d.month.to_u64() - 1
+    let month = match lang {
+        .It => MONTHS_IT[mi]
+        .En => MONTHS_EN[mi]
+    }
+    let sign = if east < 0 { "-" } else { "+" }
+    // At the Unix epoch, the magnitude of a modern offset fits on a 24-hour clock.
+    let magnitude = std.time.at_offset(std.time.Timestamp { ns: 0 }, east.abs())
+    let shift = std.time.format_civil(magnitude, "%H:%M")
+    Reading {
+        digits: std.time.format_civil(dt, "%H:%M"),
+        date: "$day  ${d.day.to_u64()} $month ${d.year}",
+        offset: "UTC$sign$shift",
+        time: dt.time,
+    }
+}
+
+pub struct City {
+    pub id: str,
+    pub name_it: str,
+    pub name_en: str,
+    pub zone: time.TimeZone,
+}
+
+pub fn city_name(city: City, lang: Lang) -> str {
+    match lang {
+        .It => city.name_it.clone()
+        .En => city.name_en.clone()
+    }
+}
+
+priv const CITIES: [(str, str, str); 18] = [
+    ("Europe/Rome", "Roma", "Rome"),
+    ("Africa/Cairo", "Il Cairo", "Cairo"),
+    ("Europe/Istanbul", "Istanbul", "Istanbul"),
+    ("Asia/Dubai", "Dubai", "Dubai"),
+    ("Asia/Kolkata", "Mumbai", "Mumbai"),
+    ("Asia/Kathmandu", "Kathmandu", "Kathmandu"),
+    ("Asia/Bangkok", "Bangkok", "Bangkok"),
+    ("Asia/Singapore", "Singapore", "Singapore"),
+    ("Asia/Shanghai", "Pechino", "Beijing"),
+    ("Asia/Tokyo", "Tokyo", "Tokyo"),
+    ("Australia/Sydney", "Sydney", "Sydney"),
+    ("Pacific/Auckland", "Auckland", "Auckland"),
+    ("Pacific/Honolulu", "Honolulu", "Honolulu"),
+    ("America/Los_Angeles", "Los Angeles", "Los Angeles"),
+    ("America/Mexico_City", "Città del Messico", "Mexico City"),
+    ("America/New_York", "New York", "New York"),
+    ("America/Sao_Paulo", "San Paolo", "São Paulo"),
+    ("Europe/London", "Londra", "London"),
+]
+
+/// Read zoneinfo once. Never show a missing city's name over UTC.
+pub fn world() -> Vec<City> needs { std.sys.Fs } {
+    let cities: Vec<City> = []
+    for (id, name_it, name_en) in CITIES {
+        let zone = time.load_system(id) catch {
+            time.TzError { .. } => continue
+            std.sys.IoError { .. } => continue
+        }
+        cities.push(City {
+            id: id.clone(),
+            name_it: name_it.clone(),
+            name_en: name_en.clone(),
+            zone: move zone,
+        })
+    }
+    cities.push(City { id: "UTC", name_it: "UTC", name_en: "UTC", zone: time.TimeZone.utc() })
+    move cities
+}

@@ -1,0 +1,137 @@
+namespace bloodclock
+
+test "Tokyo crosses midnight while New York stays on the previous date in IT and EN" {
+    let now = std.time.parse_rfc3339("2026-12-31T16:05:45Z")?
+    let tokyo = reading(time.TimeZone.fixed(32400, "JST"), now, .It)
+    let ny = reading(time.TimeZone.fixed(-18000, "EST"), now, .It)
+    assert tokyo.digits == "01:05"
+    assert tokyo.date == "VEN  1 GEN 2027"
+    assert ny.digits == "11:05"
+    assert ny.date == "GIO  31 DIC 2026"
+    assert reading(time.TimeZone.fixed(32400, "JST"), now, .En).date == "FRI  1 JAN 2027"
+    assert reading(time.TimeZone.fixed(-18000, "EST"), now, .En).date == "THU  31 DEC 2026"
+}
+
+test "Rome jumps from 01:59 to 03:00 and city names localize cleanly" {
+    provide { std.sys.SystemFs } {
+        let rome = time.load_system("Europe/Rome")?
+        let before = std.time.parse_rfc3339("2026-03-29T00:59:59Z")?
+        let after = std.time.parse_rfc3339("2026-03-29T01:00:00Z")?
+        assert reading(rome, before, .It).digits == "01:59"
+        assert reading(rome, after, .It).digits == "03:00"
+        assert reading(rome, after, .En).offset == "UTC+02:00"
+        let cities = world()
+        assert cities.len() == 19
+        assert city_name(cities[0], .It) == "Roma"
+        assert city_name(cities[0], .En) == "Rome"
+        assert city_name(cities[14], .It) == "Città del Messico"
+        assert city_name(cities[14], .En) == "Mexico City"
+        assert city_name(cities[17], .It) == "Londra"
+        assert city_name(cities[17], .En) == "London"
+        assert reading(cities[5].zone, after, .It).offset == "UTC+05:45"
+    }
+}
+
+test "missing zoneinfo leaves a working UTC clock" {
+    provide { std.sys.MemFs } {
+        let cities = world()
+        assert cities.len() == 1
+        assert cities[0].id == "UTC"
+        assert city_name(cities[0], .It) == "UTC"
+        assert city_name(cities[0], .En) == "UTC"
+    }
+}
+
+test "city navigation wraps and the analog face preserves digital preferences" {
+    provide { std.sys.MemFs } {
+        let cities = world()
+        cities.push(City { id: "Asia/Tokyo", name_it: "Tokyo", name_en: "Tokyo", zone: time.TimeZone.fixed(32400, "JST") })
+        let s = State { cities: move cities, now: std.time.Timestamp { ns: 0 } }
+        let _ = on(mut s, .Prev, ui.Cmds.new<Msg>())
+        assert s.selected == 1
+        let _ = on(mut s, .Next, ui.Cmds.new<Msg>())
+        assert s.selected == 0
+        let _ = on(mut s, .Background, ui.Cmds.new<Msg>())
+        let _ = on(mut s, .Analog(true), ui.Cmds.new<Msg>())
+        let _ = on(mut s, .Background, ui.Cmds.new<Msg>())
+        assert s.analog && s.ruby
+    }
+}
+
+test "menu toggles switch language, effects and hands and Escape closes the menu first" {
+    let s = State { cities: [], now: std.time.Timestamp { ns: 0 } }
+    assert s.lang == .En && s.flames_on && s.text_drips && !s.branch_hands && !s.menu
+    let _ = on(mut s, .Menu, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Analog(true), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Background, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Lang(.It), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Flames, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Drips, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Hands(true), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Hands(true), ui.Cmds.new<Msg>())
+    assert s.menu && s.ruby && s.lang == .It && !s.flames_on && !s.text_drips && s.branch_hands
+    let _ = on(mut s, .ToggleHands, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .ToggleLang, ui.Cmds.new<Msg>())
+    assert !s.branch_hands && s.lang == .En
+    let _ = on(mut s, .Quit, ui.Cmds.new<Msg>())
+    assert !s.menu
+    let _ = on(mut s, .Menu, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .CloseMenu, ui.Cmds.new<Msg>())
+    assert !s.menu
+}
+
+test "the drop falls once per second and the short hand moves between numerals" {
+    assert fall(0.3) == 0.0
+    assert (fall(0.58) - 0.25).abs() < 0.001
+    assert fall(0.9) == 1.0
+    let t = std.time.parse_rfc3339("2026-01-01T15:30:00Z")?
+    let (hour, minute) = hands(std.time.utc(t).time)
+    assert (hour - 3.5 * std.f32.TAU / 12.0).abs() < 0.001
+    assert (minute - std.f32.PI).abs() < 0.001
+}
+
+test "blood slides downhill on alternating hands and falls from lit segments" {
+    let a = std.time.utc(std.time.parse_rfc3339("2026-03-01T10:08:00Z")?).time
+    let b = std.time.utc(std.time.parse_rfc3339("2026-03-01T10:08:01Z")?).time
+    let left = hand_track(a)
+    let right = hand_track(b)
+    assert left.start.y < left.lip.y && right.start.y < right.lip.y
+    assert left.lip.x < 200.0 && right.lip.x > 200.0
+    let one = digit_track(1, 1)
+    assert one.lip.x == 185.0 && one.start.y < one.lip.y
+    let eight = digit_track(2, 8)
+    assert eight.start.x != eight.lip.x && eight.lip.y > 150.0
+}
+
+test "both hands always shed downhill inside the ring over a full day" {
+    for minute: i64 in 0..1440 {
+        for second in [0i64, 1i64, 58i64, 59i64] {
+            let time = std.time.Timestamp { ns: (minute * 60 + second) * 1_000_000_000 }
+            let t = std.time.utc(time).time
+            let blade = hand_track(t)
+            assert blade.start.y <= blade.lip.y + 0.001
+            assert blade.floor - blade.lip.y > 30.0
+            assert blade.floor <= 320.0
+            let number = number_track(t)
+            assert number.floor - number.lip.y > 45.0
+            assert number.floor < 260.0
+        }
+    }
+}
+
+test "steady mode suppresses disturbances without changing the displayed time" {
+    let t = std.time.utc(std.time.parse_rfc3339("2026-03-01T10:08:01.500Z")?).time
+    assert glitch(t, true) > 0.98
+    assert glitch(t, false) == 0.0
+    assert digits(t) == [1, 0, 0, 8]
+}
+
+test "CLI flags configure faces, effects, language and audio" {
+    let s = State { cities: [], now: std.time.Timestamp { ns: 0 } }
+    apply_flags(mut s, [])
+    assert !s.analog && !s.ruby && s.flicker && s.flames_on && s.text_drips
+    assert !s.branch_hands && s.lang == .En && !s.menu && !s.muted
+    apply_flags(mut s, ["--analog", "--red", "--steady", "--no-flames", "--no-drips", "--branches", "--it", "--menu", "--mute"])
+    assert s.analog && s.ruby && !s.flicker && !s.flames_on && !s.text_drips
+    assert s.branch_hands && s.lang == .It && s.menu && s.muted
+}

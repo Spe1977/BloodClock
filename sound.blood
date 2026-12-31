@@ -1,0 +1,23 @@
+namespace bloodclock
+
+/// Sample once per UI tick, including while muted. Only a fresh crossing
+/// of the splash boundary makes a sound. Never drain a backlog on resume.
+pub fn advance(mut s: State, now: std.time.Timestamp) -> bool {
+    let before = s.now.ns
+    s.now = now
+    let phase = (now.ns % 1_000_000_000 + 1_000_000_000) % 1_000_000_000
+    if s.muted || now.ns <= before || phase < IMPACT_NS { return false }
+    let elapsed = now.ns.saturating_sub(before)
+    elapsed <= 250_000_000 && elapsed > phase - IMPACT_NS
+}
+
+pub extern service DropAudio {
+    fn open(wav: [u8]) -> bool = "bloodclock_audio_open"
+    fn play() = "bloodclock_audio_play"
+    fn close() = "bloodclock_audio_close"
+}
+
+pub fn start_audio() -> bool needs { std.sys.Fs, DropAudio } {
+    let .Some(wav) = (try asset("drop.wav", 192_000)).ok() else { return false }
+    DropAudio.open(wav.view_of())
+}

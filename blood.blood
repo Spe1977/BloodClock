@@ -1,0 +1,155 @@
+namespace bloodclock
+
+/// The liquid wets the track up to its lip, then falls straight down.
+/// Coordinates use the same local space as each dial before scaling.
+@derive(Copy)
+pub struct Track {
+    pub start: ui.canvas.Pt,
+    pub lip: ui.canvas.Pt,
+    pub floor: f32,
+    pub tangent: f32,
+}
+
+pub const HOUR_LENGTH: f32 = 84.0
+pub const MINUTE_LENGTH: f32 = 117.0
+pub const DIGIT_X: [f32; 4] = [54.0, 150.0, 290.0, 386.0]
+pub const DIGIT_Y: f32 = 86.0
+pub const IMPACT_NS: i64 = 820_000_000
+
+pub fn impact_phase() -> f32 { IMPACT_NS.to_f32() / 1e9 }
+
+pub fn fall(phase: f32) -> f32 {
+    let t = std.num.clamp((phase - 0.34) / (impact_phase() - 0.34), 0.0, 1.0)
+    t * t
+}
+
+pub fn hand_track(t: std.time.TimeOfDay) -> Track {
+    let (hour, minute) = hands(t)
+    let short = t.second.to_u64() % 2 == 0
+    let angle = if short { hour } else { minute }
+    let size = if short { HOUR_LENGTH } else { MINUTE_LENGTH }
+    let hub = ui.canvas.Pt.new(200.0, 200.0)
+    // A raised blade sheds blood towards the pivot, a lowered one towards the tip.
+    let up = angle.cos() > 0.0
+    let from = if up { 0.91 } else { 0.25 }
+    let end = if up { 0.43 } else { 0.75 }
+    let start = hub.translate(0.0, -from * size).rotate(hub, angle)
+    let lip = hub.translate(0.0, -end * size).rotate(hub, angle)
+    let dx = lip.x - hub.x
+    Track {
+        start, lip, floor: hub.y + (120.0 * 120.0 - dx * dx).sqrt(),
+        tangent: -std.f32.asin(dx / 120.0),
+    }
+}
+
+pub fn digit_track(slot: u64, digit: u64) -> Track {
+    let x = DIGIT_X[slot]
+    let side = if x < 220.0 { 1.0f32 } else { -1.0f32 }
+    let foot = ui.canvas.Pt.new(x, DIGIT_Y + 70.0)
+    // Only 1, 4 and 7 lack a bottom bar. Their lower right segment is lit.
+    let vertical = digit == 1 || digit == 4 || digit == 7
+    let start = if vertical { foot.translate(35.0, -36.0) } else { foot.translate(-19.0 * side, 0.0) }
+    let lip = if vertical { foot.translate(35.0, -2.0) } else { foot.translate(20.0 * side, 4.0) }
+    let dx = (lip.x - 220.0) / 160.0
+    Track {
+        start, lip, floor: 244.0 - 39.0 * dx * dx,
+        tangent: std.f32.atan2(-78.0 * dx, 160.0),
+    }
+}
+
+/// Wet glass-like highlight over a rounded body and a stretching neck.
+pub fn bead(mut c: ui.canvas.Ctx, p: ui.canvas.Pt, r: f32, length: f32) {
+    let edge = ui.Color.from_rgb(0x950015, 1.0)
+    let lit = ui.Color.from_rgb(0xff1837, 1.0)
+    let glint = ui.Color.from_rgb(0xffe6da, 1.0)
+    let top = p.translate(0.0, -length * r)
+    let join = p.translate(0.0, -0.5 * r)
+    let mid = p.translate(0.0, -(0.54 * length + 0.23) * r)
+    for side in [-1.0f32, 1.0f32] {
+        let rim = if side < 0.0 { lit } else { edge }
+        let a = mid.translate(side * 0.31 * r, 0.0)
+        let b = join.translate(side * 0.87 * r, 0.0)
+        c.tri(top, a, join, edge, rim, lit, 0)
+        c.tri(join, a, b, lit, rim, rim, 0)
+    }
+    dot(mut c, p.translate(0.0, 0.17 * r), r * 1.04, ui.Color.from_rgb(0x38000a, 0.9))
+    dot(mut c, p, r, edge)
+    // Overlapping sections round the join between neck and bulb.
+    for i: u64 in 1..8 {
+        let u = i.to_f32() / 8.0
+        let section = top.translate(-0.06 * r * u, (length - 0.15) * r * u)
+        dot(mut c, section, r * (0.03 + 0.85 * u * u), lit)
+    }
+    dot(mut c, p.translate(-0.09 * r, -0.14 * r), r * 0.85, lit)
+    c.arc(p, 0.70 * r, 2.92, 3.95, stroke(glint, 0.18 * r))
+    c.arc(p, 0.80 * r, 0.52, 1.42, stroke(lit, 0.14 * r))
+    dot(mut c, p.translate(-0.42 * r, -0.66 * r), r * 0.11, glint)
+}
+
+priv fn splash(mut c: ui.canvas.Ctx, hit: ui.canvas.Pt, angle: f32, k: f32, t: f32) {
+    let width = (4.0 + 19.0 * t) * k
+    c.set_alpha(1.0 - t * t)
+    let a = hit.translate(-width, 0.0).rotate(hit, angle)
+    let b = hit.translate(width, 0.0).rotate(hit, angle)
+    c.line(a, b, stroke(red(), (4.2 - 3.6 * t) * k))
+    for i: u64 in 0..7 {
+        let speed = (i.to_f32() - 3.0) * 7.6
+        let up = 12.0 + ((i * 13 + 7) % 17).to_f32()
+        let x = k * speed * t
+        let launch = hit.translate(x, -4.0 * k * up * t).rotate(hit, 0.42 * angle)
+        let p = launch.translate(0.0, 4.0 * k * up * t * t)
+        dot(mut c, p, (1.0 + (i % 3).to_f32() * 0.65) * k * (1.0 - t), red())
+    }
+    c.set_alpha(1.0)
+}
+
+pub fn digits(t: std.time.TimeOfDay) -> [u64; 4] {
+    let h = t.hour.to_u64()
+    let m = t.minute.to_u64()
+    [h / 10, h % 10, m / 10, m % 10]
+}
+
+pub fn number_track(t: std.time.TimeOfDay) -> Track {
+    let values = digits(t)
+    let order: [u64; 8] = [1, 2, 0, 2, 3, 1, 2, 1]
+    let slot = order[t.second.to_u64() % 8]
+    // A lone right bar on the last digit ends beyond the grin.
+    if slot == 3 && (values[3] == 1 || values[3] == 4 || values[3] == 7) { slot = 1 }
+    digit_track(slot, values[slot])
+}
+
+/// Slide, stretch, break, accelerate and scatter within one wall second.
+pub fn liquid(mut c: ui.canvas.Ctx, track: Track, k: f32, phase: f32) {
+    let origin = ui.canvas.Pt.new(0.0, 0.0)
+    let start = track.start.scale(origin, k, k)
+    let lip = track.lip.scale(origin, k, k)
+    let slide = std.f32.smoothstep(0.0, 0.29, phase)
+    let wet = ui.canvas.Pt.new(std.f32.lerp(start.x, lip.x, slide), std.f32.lerp(start.y, lip.y, slide))
+    let residue = 1.0 - std.f32.smoothstep(0.42, 0.99, phase)
+    let stain = ui.Color.from_rgb(0x940015, residue)
+    c.line(start, wet, stroke(stain, 4.6 * k))
+    c.line(start, wet, stroke(red().with_alpha(0.9 * residue), 1.7 * k))
+    let r = k * (0.45 + 6.55 * std.f32.smoothstep(0.0, 0.34, phase))
+    let neck = std.f32.smoothstep(0.23, 0.46, phase)
+    let fall_height = track.floor * k - lip.y - 3.0 * r
+    let y = wet.y + (0.25 + 1.75 * neck) * r + fall_height * fall(phase)
+    if phase < 0.51 {
+        // The narrow strand pinches off as the main drop gains weight.
+        let thickness = r * (0.82 - 0.74 * std.f32.smoothstep(0.29, 0.51, phase))
+        c.line(wet, ui.canvas.Pt.new(wet.x, y), stroke(red(), thickness))
+    } else {
+        let tail = k * (2.2 + 11.0 * (1.0 - std.f32.smoothstep(0.51, 0.66, phase))) * residue
+        c.line(lip, lip.translate(0.0, tail), stroke(stain, 2.8 * k))
+        dot(mut c, lip.translate(0.0, tail), 2.3 * k * residue, red())
+    }
+    if phase < impact_phase() {
+        let length = 1.0 + 1.7 * neck - 1.46 * std.f32.smoothstep(0.52, 0.81, phase)
+        bead(mut c, ui.canvas.Pt.new(wet.x, y), r, length)
+        if phase > 0.55 {
+            let satellite = lip.translate(k, 4.0 * k + (fall_height + r) * fall(phase - 0.067))
+            dot(mut c, satellite, 1.5 * k, red())
+        }
+    } else {
+        splash(mut c, ui.canvas.Pt.new(lip.x, track.floor * k), track.tangent, k, (phase - impact_phase()) / (1.0 - impact_phase()))
+    }
+}
